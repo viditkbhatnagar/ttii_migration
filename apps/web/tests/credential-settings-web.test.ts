@@ -5,11 +5,11 @@ import {
   ALL_CREDENTIAL_PERMISSIONS, NO_CREDENTIAL_PERMISSIONS, canOpenCredentialPage, filterCredentialNav, toCredentialPermissions,
 } from '../src/admin/pages/credentials/credential-permissions';
 import {
-  buildPayload, emptyForm, formFromRow, numberExample, presetComponents, savesNewVersion, type ConfigRow,
+  buildPayload, emptyForm, formFromRow, numberExample, presetComponents, savesNewVersion, toConfigRows, toCourseOptions, type ConfigRow,
 } from '../src/admin/pages/credentials/settings/settings-model';
 import { EMPTY_OFFERING_FILTERS, filterOfferings, offeringCsvRows, sortOfferings, toOfferingRows } from '../src/admin/pages/offering/offering-list-model';
 
-// Credential Manager settings (web): menu gating, payload shaping, offering TTII column and filter.
+// Credential Manager settings (web): menu gating, payload shaping, and the retired offering TTII switch.
 
 const childIds = (tree: ReturnType<typeof filterCredentialNav>): string[] => {
   const g = tree.find((e) => isNavGroup(e) && e.id === 'credential-manager');
@@ -46,12 +46,12 @@ describe('Credential Manager menu gating', () => {
 
 describe('settings payloads', () => {
   test('a rule form round-trips through the row shape; an active rule saves a new version', () => {
-    const form = { ...emptyForm(), offeringId: '4', effectiveFrom: '2026-11-12', ruleType: 'Assignment + Exam (all subjects)', components: presetComponents('Assignment + Exam (all subjects)') };
+    const form = { ...emptyForm(), courseId: '4', effectiveFrom: '2026-11-12', ruleType: 'Assignment + Exam (all subjects)', components: presetComponents('Assignment + Exam (all subjects)') };
     const payload = buildPayload('rule', form, null);
-    expect(payload).toMatchObject({ offering_id: 4, effective_from: '2026-11-12' });
+    expect(payload).toMatchObject({ course_id: 4, effective_from: '2026-11-12' });
     expect((payload.data as { components: unknown[] }).components).toHaveLength(2);
-    const row: ConfigRow = { id: 9, name: '', offeringId: 4, version: 2, effectiveFrom: '2026-11-12', active: true, data: payload.data as Record<string, unknown> };
-    expect(formFromRow('rule', row)).toMatchObject({ offeringId: '4', ruleType: 'Assignment + Exam (all subjects)' });
+    const row: ConfigRow = { id: 9, name: '', courseId: 4, version: 2, effectiveFrom: '2026-11-12', active: true, data: payload.data as Record<string, unknown> };
+    expect(formFromRow('rule', row)).toMatchObject({ courseId: '4', ruleType: 'Assignment + Exam (all subjects)' });
     expect(savesNewVersion('rule', row)).toBe(true);
     expect(savesNewVersion('rule', { ...row, active: false })).toBe(false);
     expect(savesNewVersion('template', row)).toBe(false);
@@ -62,8 +62,8 @@ describe('settings payloads', () => {
     const f = emptyForm();
     expect(f.fields).not.toContain('Photo');
     expect(f.fields).toHaveLength(13);
-    expect(buildPayload('template', { ...f, name: 'T', offeringId: '3', level: 'Diploma' }, null)).toMatchObject({ offering_id: 3, data: { level: null } });
-    expect(buildPayload('template', { ...f, name: 'T', level: 'Degree' }, null)).toMatchObject({ offering_id: null, data: { level: 'Degree' } });
+    expect(buildPayload('template', { ...f, name: 'T', courseId: '3', level: 'Diploma' }, null)).toMatchObject({ course_id: 3, data: { level: null } });
+    expect(buildPayload('template', { ...f, name: 'T', level: 'Degree' }, null)).toMatchObject({ course_id: null, data: { level: 'Degree' } });
   });
 
   test('number series example and the default grading scheme shape', () => {
@@ -73,15 +73,26 @@ describe('settings payloads', () => {
   });
 });
 
-describe('Course Offerings TTII column and filter', () => {
-  const raw = [{ id: '3', title: 'A' }, { id: '4', title: 'B' }, { id: '5', title: 'C' }];
-  const rows = toOfferingRows(raw, new Map([['3', true], ['4', false]]));
+describe('Course Offerings list has no TTII credential column, filter or CSV column', () => {
+  const rows = toOfferingRows([{ id: '3', title: 'A' }, { id: '4', title: 'B' }]);
 
-  test('rows carry the credential flag (No when unset); the filter and sort use it', () => {
-    expect(rows.map((r) => r.credentialIssued)).toEqual([true, false, false]);
-    expect(filterOfferings(rows, { ...EMPTY_OFFERING_FILTERS, ttii: 'Yes' }).map((r) => r.id)).toEqual(['3']);
-    expect(filterOfferings(rows, { ...EMPTY_OFFERING_FILTERS, ttii: 'No' }).map((r) => r.id)).toEqual(['4', '5']);
-    expect(sortOfferings(rows, 'ttii', 'desc')[0]?.id).toBe('3');
-    expect(offeringCsvRows(rows)[1]).toContain('Yes');
+  test('rows, filters and CSV carry nothing about TTII credentials', () => {
+    expect(rows[0]).not.toHaveProperty('credentialIssued');
+    expect(EMPTY_OFFERING_FILTERS).not.toHaveProperty('ttii');
+    expect(filterOfferings(rows, EMPTY_OFFERING_FILTERS)).toHaveLength(2);
+    expect(offeringCsvRows(rows)[0]).not.toContain('Credential issued by TTII');
+    expect(sortOfferings(rows, 'title', 'asc')).toHaveLength(2);
+  });
+});
+
+describe('course-scoped settings rows', () => {
+  test('rows read courseId; options read the TTII courses with a derived level', () => {
+    expect(toConfigRows([{ id: 1, name: '', courseId: 16, version: 1, effectiveFrom: '2026-11-01', active: true, data: {} }])[0]).toMatchObject({ courseId: 16 });
+    expect(toConfigRows([{ id: 2, courseId: null }])[0]?.courseId).toBeNull();
+    expect(toCourseOptions([{ id: 16, title: 'Diploma in X', level: 'Diploma' }])).toEqual([{ id: 16, title: 'Diploma in X', level: 'Diploma' }]);
+  });
+  test('a grading form carries courseIds', () => {
+    const payload = buildPayload('grading', { ...emptyForm(), name: 'S', courseIds: [16, 18] }, null);
+    expect((payload.data as { courseIds: number[] }).courseIds).toEqual([16, 18]);
   });
 });

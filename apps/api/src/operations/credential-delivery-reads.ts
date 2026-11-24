@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 
+import { isDocumentCourseInScope, ttiiCourseIds } from './credential-scope.js';
 import {
   BATCH_TYPE_LABEL, isBatchType, isItemStatus, isOverdue, daysLate, nextStatuses, trackingLink,
   type BatchType,
@@ -11,7 +12,7 @@ import {
 
 // Credential Manager — Delivery reads: settings, couriers, and the item / batch
 // rows of the Delivery Tracking page. All of it is scoped to documents whose
-// offering has "Credential issued by TTII = Yes" (spec §0 item 3).
+// course is a TTII course (a TTII certificate combination exists) or has no course recorded.
 
 export type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -92,10 +93,9 @@ export async function loadCouriers(db: Db): Promise<CourierOption[]> {
   }));
 }
 
-/** Offering ids that TTII issues credentials for. */
-export async function loadScopeOfferingIds(db: Db): Promise<Set<number>> {
-  const rows = await db.credential_offering_settings.findMany({ where: { issued_by_ttii: true }, select: { offering_id: true } });
-  return new Set(rows.map((r) => r.offering_id));
+/** Courses TTII issues credentials for (those with a TTII certificate combination). */
+export function loadScopeCourseIds(db: Db): Promise<Set<number>> {
+  return ttiiCourseIds(db);
 }
 
 export async function userNames(db: Db, ids: ReadonlyArray<number | null | undefined>): Promise<Map<number, string>> {
@@ -195,7 +195,7 @@ export async function buildItemRows(
 
 /** Every in-scope item with its document, batch and courier. */
 export async function loadItemContext(db: Db, itemIds?: readonly number[]): Promise<ItemContext> {
-  const scope = await loadScopeOfferingIds(db);
+  const scope = await loadScopeCourseIds(db);
   const items = await db.credential_delivery_items.findMany({
     ...(itemIds ? { where: { id: { in: [...itemIds] } } } : {}),
     orderBy: { id: 'desc' },
@@ -204,7 +204,7 @@ export async function loadItemContext(db: Db, itemIds?: readonly number[]): Prom
   const docRows = docIds.length
     ? await db.credential_documents.findMany({ where: { id: { in: docIds } } })
     : [];
-  const docs = new Map(docRows.filter((d) => d.offering_id !== null && scope.has(d.offering_id)).map((d) => [d.id, d]));
+  const docs = new Map(docRows.filter((d) => isDocumentCourseInScope(d.course_id, scope)).map((d) => [d.id, d]));
   const batchIds = [...new Set(items.map((i) => i.batch_id).filter((v): v is number => v !== null))];
   const batchRows = batchIds.length ? await db.credential_dispatch_batches.findMany({ where: { id: { in: batchIds } } }) : [];
   const couriers = new Map((await loadCouriers(db)).map((c) => [c.id, c]));

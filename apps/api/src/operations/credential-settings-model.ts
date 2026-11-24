@@ -74,11 +74,11 @@ export function presetComponents(preset: RulePreset): RuleComponent[] {
   }
 }
 
-export interface RuleInput { offeringId: number; effectiveFrom: string; active: boolean; data: RuleData }
+export interface RuleInput { courseId: number; effectiveFrom: string; active: boolean; data: RuleData }
 
 export function parseRuleInput(raw: Raw): Parsed<RuleInput> {
-  const offeringId = Math.trunc(num(raw.offering_id));
-  if (!Number.isInteger(offeringId) || offeringId <= 0) return fail('Select a TTII course offering.');
+  const courseId = Math.trunc(num(raw.course_id));
+  if (!Number.isInteger(courseId) || courseId <= 0) return fail('Select a TTII course.');
   const effectiveFrom = str(raw.effective_from);
   if (!isYmd(effectiveFrom)) return fail('Enter an effective-from date.');
   const d = obj(raw.data);
@@ -104,16 +104,17 @@ export function parseRuleInput(raw: Raw): Parsed<RuleInput> {
     });
   }
   const data: RuleData = {
+    courseId,
     ruleType: inList(RULE_PRESETS, d.ruleType) ?? 'Custom',
     reattempt: inList(['Best', 'Latest'] as const, d.reattempt) ?? 'Best',
     autoIssue: bool(d.autoIssue, false),
     components,
   };
-  return ok({ offeringId, effectiveFrom, active: bool(raw.active, true), data });
+  return ok({ courseId, effectiveFrom, active: bool(raw.active, true), data });
 }
 
 // ── Templates ────────────────────────────────────────────────────────────────
-export interface TemplateInput { name: string; offeringId: number | null; effectiveFrom: string; active: boolean; data: TemplateData }
+export interface TemplateInput { name: string; courseId: number | null; effectiveFrom: string; active: boolean; data: TemplateData }
 
 function keyOrNull(value: unknown): Parsed<string | null> {
   const v = str(value);
@@ -128,10 +129,10 @@ export function parseTemplateInput(raw: Raw): Parsed<TemplateInput> {
   const d = obj(raw.data);
   const docType = inList(DOC_TYPES, d.docType);
   if (!docType) return fail('Choose a document type.');
-  const offeringId = Math.trunc(num(raw.offering_id));
-  const hasOffering = Number.isInteger(offeringId) && offeringId > 0;
+  const courseId = Math.trunc(num(raw.course_id));
+  const hasCourse = Number.isInteger(courseId) && courseId > 0;
   const level = inList(LEVELS, d.level);
-  if (!hasOffering && !level) return fail('Apply the template to a course offering or a level.');
+  if (!hasCourse && !level) return fail('Apply the template to a course or a level.');
   const effectiveFrom = str(raw.effective_from);
   if (!isYmd(effectiveFrom)) return fail('Enter an effective-from date.');
   const fields = (Array.isArray(d.fields) ? d.fields : []).map(str).filter((f): f is typeof PRINT_FIELDS[number] => (PRINT_FIELDS as readonly string[]).includes(f));
@@ -140,9 +141,9 @@ export function parseTemplateInput(raw: Raw): Parsed<TemplateInput> {
   if (!background.ok) return background;
   const signatoryIds = (Array.isArray(d.signatoryIds) ? d.signatoryIds : []).map((v) => Math.trunc(num(v))).filter((n) => Number.isInteger(n) && n > 0);
   return ok({
-    name, offeringId: hasOffering ? offeringId : null, effectiveFrom, active: bool(raw.active, true),
+    name, courseId: hasCourse ? courseId : null, effectiveFrom, active: bool(raw.active, true),
     data: {
-      docType, level: hasOffering ? null : level, fields: [...new Set(fields)], signatoryIds: [...new Set(signatoryIds)],
+      courseId: hasCourse ? courseId : null, docType, level: hasCourse ? null : level, fields: [...new Set(fields)], signatoryIds: [...new Set(signatoryIds)],
       backContent: str(d.backContent).slice(0, 5000), backgroundKey: background.value,
     },
   });
@@ -214,14 +215,14 @@ export function parseGradingInput(raw: Raw): Parsed<GradingInput> {
     || b.min < 0 || b.max > 100 || b.min > b.max || b.points < 0 || b.points > scaleMax || !b.grade);
   if (bandBad) return fail('Check each band, grade and grade point against the scale.');
   if (bandsOverlap(bands)) return fail('Grade bands must not overlap.');
-  const offeringIds = [...new Set((Array.isArray(d.offeringIds) ? d.offeringIds : []).map((v) => Math.trunc(num(v))).filter((n) => Number.isInteger(n) && n > 0))];
+  const courseIds = [...new Set((Array.isArray(d.courseIds) ? d.courseIds : []).map((v) => Math.trunc(num(v))).filter((n) => Number.isInteger(n) && n > 0))];
   return ok({
     name, active: bool(raw.active, true),
     data: {
       scaleMax, passMinimum,
       passRule: inList(PASS_RULES, d.passRule) ?? 'every_mandatory_subject',
       cgpaMethod: inList(CGPA_METHODS, d.cgpaMethod) ?? 'credit_weighted',
-      offeringIds, bands,
+      courseIds, bands,
     },
   });
 }

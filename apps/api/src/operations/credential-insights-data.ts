@@ -1,7 +1,8 @@
 import { getPrismaClient } from '../data/prisma-client.js';
 import {
-  centreNames, courseTitles, enrolmentNumbers, loadCouriers, loadDeliverySettings, loadScopeOfferingIds, userNames, type Db,
+  centreNames, courseTitles, enrolmentNumbers, loadCouriers, loadDeliverySettings, loadScopeCourseIds, userNames, type Db,
 } from './credential-delivery-reads.js';
+import { isDocumentCourseInScope } from './credential-scope.js';
 import { DELIVERY_MODES, type DeliveryMode, type DeliverySettingsData } from './credential-types.js';
 import { isItemStatus } from './credential-delivery-model.js';
 import type { ItemStatus } from './credential-types.js';
@@ -84,9 +85,9 @@ function isMode(value: string): value is DeliveryMode {
 }
 
 export async function loadInsightsData(db: Db = getPrismaClient(), now: Date = new Date()): Promise<InsightsData> {
-  const [settings, scope] = await Promise.all([loadDeliverySettings(db), loadScopeOfferingIds(db)]);
+  const [settings, scope] = await Promise.all([loadDeliverySettings(db), loadScopeCourseIds(db)]);
   const rawDocs = (await db.credential_documents.findMany({ orderBy: { id: 'desc' } }))
-    .filter((d) => d.offering_id !== null && scope.has(d.offering_id));
+    .filter((d) => isDocumentCourseInScope(d.course_id, scope));
   const docIds = rawDocs.map((d) => d.id);
   const inDocs = { in: docIds };
   const [courses, centres, enrolNos, people, offerings, offeringSettings, rawItems, rawEvents, rawScans, rawAlerts, couriers] = await Promise.all([
@@ -95,7 +96,7 @@ export async function loadInsightsData(db: Db = getPrismaClient(), now: Date = n
     enrolmentNumbers(db, rawDocs.map((d) => d.enrol_id)),
     userNames(db, rawDocs.map((d) => d.issued_by)),
     docIds.length ? db.offerings.findMany({ where: { id: { in: [...new Set(rawDocs.map((d) => d.offering_id).filter((v): v is number => v !== null))] } }, select: { id: true, title: true } }) : [],
-    db.credential_offering_settings.findMany({ where: { issued_by_ttii: true }, select: { offering_id: true, default_delivery_mode: true } }),
+    db.credential_offering_settings.findMany({ select: { offering_id: true, default_delivery_mode: true } }),
     docIds.length ? db.credential_delivery_items.findMany({ where: { document_id: inDocs } }) : [],
     docIds.length ? db.credential_document_events.findMany({ where: { document_id: inDocs }, orderBy: { id: 'desc' }, take: EVENT_LIMIT }) : [],
     db.credential_scans.findMany({ orderBy: { id: 'desc' }, take: SCAN_LIMIT }),

@@ -9,6 +9,7 @@ import { CREDENTIAL_EMAIL_SUBJECT, renderCredentialReadyEmail } from '../integra
 import { designFor, fileDesignAssets, isPdf, type CredentialDesignAssets } from '../integrations/credential-design-assets.js';
 import { renderDesignedCredential, type DesignId, type DesignInput } from '../integrations/credential-design-pdf.js';
 import { renderCredentialPdf, type CredentialPdfInput } from '../integrations/credential-pdf.js';
+import { boundCourseId, isDocumentCourseInScope, levelFromCourseTitle, loadCourseOfOffering, ttiiCourseIds } from './credential-scope.js';
 import { CredentialEligibilityService, type Evaluated } from './credential-eligibility-service.js';
 import { ISSUE_ERRORS, issueGateError, type GateEnrolment } from './credential-eligibility-model.js';
 import {
@@ -69,17 +70,17 @@ export class CredentialIssueService {
   private url(verificationId: string): string { return publicUrl(verificationId, this.options.origin); }
 
   // ── Templates, signatories, delivery mode ──────────────────────────────────
-  /** Offering-bound template, else the offering's level template, else the built-in layout. */
-  async resolveTemplate(offeringId: number, docType: string, today: string, level: string | null): Promise<ResolvedTemplate> {
-    const rows = await this.prisma.credential_config.findMany({
-      where: { category: 'template', deleted_at: null, is_active: true, OR: [{ offering_id: offeringId }, { offering_id: null }] },
-    });
+  /** Course-bound template (newest effective), else the level template, else the built-in TTII layout. */
+  async resolveTemplate(courseId: number, docType: string, today: string, level: string | null): Promise<ResolvedTemplate> {
+    const rows = await this.prisma.credential_config.findMany({ where: { category: 'template', deleted_at: null, is_active: true } });
+    const courseOfOffering = await loadCourseOfOffering(this.prisma, rows.map((r) => r.offering_id).filter((v): v is number => v !== null));
     const usable = rows
       .map((r) => ({ r, data: parseConfigData<TemplateData>(r.data, { docType: 'certificate', level: null, fields: [], signatoryIds: [], backContent: '', backgroundKey: null }) }))
+      .map((x) => ({ ...x, course: boundCourseId(x.r, x.data, courseOfOffering) }))
       .filter((x) => x.data.docType === docType && (x.r.effective_from === null || ymdOf(x.r.effective_from) <= today));
     const newest = (list: typeof usable) => [...list].sort((a, b) => ymdOf(b.r.effective_from).localeCompare(ymdOf(a.r.effective_from)) || b.r.version - a.r.version)[0];
-    const pick = newest(usable.filter((x) => x.r.offering_id === offeringId))
-      ?? (level ? newest(usable.filter((x) => x.r.offering_id === null && x.data.level === level)) : undefined);
+    const pick = newest(usable.filter((x) => x.course === courseId))
+      ?? (level ? newest(usable.filter((x) => x.course === null && x.data.level === level)) : undefined);
     return pick ? { id: pick.r.id, name: pick.r.name, version: pick.r.version, data: pick.data } : { id: null, name: 'TTII layout', version: null, data: null };
   }
 
@@ -95,10 +96,10 @@ export class CredentialIssueService {
       .map(({ r, d }) => ({ id: r.id, name: r.name, designation: d.designation, signatureKey: d.signatureKey }));
   }
 
-  private async deliveryModeFor(offeringId: number, centreId: number | null): Promise<DeliveryMode> {
+  private async deliveryModeFor(offeringId: number | null, centreId: number | null): Promise<DeliveryMode> {
     const [settings, row] = await Promise.all([
       this.prisma.credential_config.findFirst({ where: { category: 'delivery', deleted_at: null }, select: { data: true } }),
-      this.prisma.credential_offering_settings.findUnique({ where: { offering_id: offeringId }, select: { default_delivery_mode: true } }),
+      offeringId === null ? Promise.resolve(null) : this.prisma.credential_offering_settings.findUnique({ where: { offering_id: offeringId }, select: { default_delivery_mode: true } }),
     ]);
     const data = parseConfigData<DeliverySettingsData>(settings?.data, DEFAULT_DELIVERY_SETTINGS);
     const override = centreId ? data.centreModes?.[String(centreId)] : undefined;
@@ -120,20 +121,24 @@ export class CredentialIssueService {
 
       const today = this.today();
       const courseIds = [...new Set(evaluated.map((e) => e.candidate.courseId))];
+      const offeringIds = [...new Set(evaluated.map((e) => e.candidate.offeringId).filter((v): v is number => v !== null))];
       const [settings, courses] = await Promise.all([
-        this.prisma.credential_offering_settings.findMany({ where: { offering_id: { in: [...new Set(evaluated.map((e) => e.candidate.offeringId))] } }, select: { offering_id: true, level: true } }),
-        this.prisma.course.findMany({ where: { id: { in: courseIds } }, select: { id: true, duration: true } }),
+        offeringIds.length > 0 ? this.prisma.credential_offering_settings.findMany({ where: { offering_id: { in: offeringIds } }, select: { offering_id: true, level: true } }) : Promise.resolve([]),
+        this.prisma.course.findMany({ where: { id: { in: courseIds } }, select: { id: true, title: true, duration: true } }),
       ]);
       const levelOf = new Map(settings.map((s) => [s.offering_id, s.level]));
+      const titleOf = new Map(courses.map((c) => [c.id, c.title ?? '']));
       const durationOf = new Map(courses.map((c) => [c.id, (c.duration ?? '').trim()]));
 
       const plans: Array<{ e: Evaluated; docType: DocType; template: ResolvedTemplate; signatoryIds: number[]; mode: DeliveryMode; snapshot: CredentialSnapshot }> = [];
       for (const id of enrolIds) {
         const e = byEnrol.get(id) as Evaluated;
-        const level = levelOf.get(e.candidate.offeringId) ?? null;
+        // Level: the offering's own setting when one exists, else derived from the course title.
+        const offeringLevel = e.candidate.offeringId === null ? null : levelOf.get(e.candidate.offeringId) ?? null;
+        const level = offeringLevel || levelFromCourseTitle(titleOf.get(e.candidate.courseId) ?? e.candidate.courseTitle);
         const mode = await this.deliveryModeFor(e.candidate.offeringId, e.candidate.centreId);
         for (const docType of docTypes as DocType[]) {
-          const template = await this.resolveTemplate(e.candidate.offeringId, docType, today, level);
+          const template = await this.resolveTemplate(e.candidate.courseId, docType, today, level);
           const sigs = await this.signatoriesFor(this.prisma, template.data ? template.data.signatoryIds : null, today);
           plans.push({
             e, docType, template, mode, signatoryIds: sigs.map((s) => s.id),
@@ -475,10 +480,10 @@ export class CredentialIssueService {
     return this.prisma.credential_documents.findUnique({ where: { id } });
   }
 
-  private async inScope(offeringId: number | null): Promise<boolean> {
-    if (!offeringId) return false;
-    const s = await this.prisma.credential_offering_settings.findUnique({ where: { offering_id: offeringId }, select: { issued_by_ttii: true } });
-    return s?.issued_by_ttii === true;
+  /** In scope when the document's course is a TTII course (a document with no course id stays in scope). */
+  private async inScope(courseId: number | null): Promise<boolean> {
+    if (courseId === null) return true;
+    return isDocumentCourseInScope(courseId, await ttiiCourseIds(this.prisma));
   }
 
   private async event(db: PrismaClient | Tx, documentId: number, action: string, actor: number | null, extra: { reason?: string; copyType?: 'original' | 'duplicate'; before?: string; after?: string } = {}) {
@@ -491,7 +496,7 @@ export class CredentialIssueService {
   recordCopy(actor: number | null, id: number, kind: 'duplicate' | 'print', reason: string): Promise<Outcome<{ eventId: number }>> {
     return guarded(async () => {
       const doc = await this.load(id);
-      if (!doc || !(await this.inScope(doc.offering_id))) return fail('Document not found.');
+      if (!doc || !(await this.inScope(doc.course_id))) return fail('Document not found.');
       const refusal = actionRefusal(kind, doc.status, reason);
       if (refusal) return fail(refusal);
       const ev = await this.event(this.prisma, id, kind === 'duplicate' ? 'Duplicate' : 'Print', actor, { reason: reason.trim(), copyType: kind === 'duplicate' ? 'duplicate' : 'original', before: doc.status, after: doc.status });
@@ -533,7 +538,7 @@ export class CredentialIssueService {
   private statusChange(actor: number | null, id: number, reason: string, action: 'revoke' | 'restore'): Promise<Outcome> {
     return guarded(async () => {
       const doc = await this.load(id);
-      if (!doc || !(await this.inScope(doc.offering_id))) return fail('Document not found.');
+      if (!doc || !(await this.inScope(doc.course_id))) return fail('Document not found.');
       const refusal = actionRefusal(action, doc.status, reason);
       if (refusal) return fail(refusal);
       const from = action === 'revoke' ? 'valid' : 'revoked';
@@ -557,7 +562,7 @@ export class CredentialIssueService {
   correction(actor: number | null, id: number, reason: string, correctedName: string): Promise<Outcome<{ id: number; documentNo: string; verificationId: string }>> {
     return guarded(async () => {
       const doc = await this.load(id);
-      if (!doc || !(await this.inScope(doc.offering_id))) return fail('Document not found.');
+      if (!doc || !(await this.inScope(doc.course_id))) return fail('Document not found.');
       const refusal = actionRefusal('correction', doc.status, reason, { correctedName });
       if (refusal) return fail(refusal);
       const snap = parseSnapshot(doc.snapshot);
@@ -583,7 +588,7 @@ export class CredentialIssueService {
           await tx.credential_documents.update({ where: { id }, data: { replaced_by_id: row.id } });
           await this.event(tx, id, 'Correction', actor, { reason: reason.trim(), before: 'valid', after: 'superseded' });
           await this.event(tx, row.id, 'Issue', actor, { reason: `Correction of ${doc.document_no}: ${reason.trim()}`, after: 'valid' });
-          const mode = await this.deliveryModeFor(doc.offering_id ?? 0, doc.centre_id);
+          const mode = await this.deliveryModeFor(doc.offering_id, doc.centre_id);
           await this.createDelivery(tx, row.id, doc.enrol_id, mode, actor);
           await notify(tx, { key: `correction:${row.id}`, audience: 'learner', recipientUserId: doc.user_id, title: 'Credential corrected', body: `${DOC_TYPE_LABEL[doc.doc_type as DocType] ?? doc.doc_type} ${documentNo}`, link: '/student/certificates' });
           return { id: row.id, documentNo, verificationId };
@@ -602,7 +607,7 @@ export class CredentialIssueService {
   resend(actor: number | null, id: number): Promise<Outcome> {
     return guarded(async () => {
       const doc = await this.load(id);
-      if (!doc || !(await this.inScope(doc.offering_id))) return fail('Document not found.');
+      if (!doc || !(await this.inScope(doc.course_id))) return fail('Document not found.');
       const refusal = actionRefusal('resend', doc.status, '');
       if (refusal) return fail(refusal);
       const sent = await this.emailLearners([{ id, userId: doc.user_id, enrolId: doc.enrol_id }], true);
@@ -615,7 +620,7 @@ export class CredentialIssueService {
   regenerate(actor: number | null, id: number): Promise<Outcome> {
     return guarded(async () => {
       const doc = await this.load(id);
-      if (!doc || !(await this.inScope(doc.offering_id))) return fail('Document not found.');
+      if (!doc || !(await this.inScope(doc.course_id))) return fail('Document not found.');
       const done = await this.renderAndStore(id);
       if (!done) return fail('The PDF could not be generated. Check storage and try again.');
       await this.event(this.prisma, id, 'Regenerate', actor, { reason: 'PDF regenerated', before: doc.status, after: doc.status });

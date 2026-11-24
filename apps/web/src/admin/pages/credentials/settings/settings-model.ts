@@ -53,11 +53,11 @@ export const passRuleLabel = (v: string): string => PASS_RULES.find((p) => p.val
 export const cgpaLabel = (v: string): string => CGPA_METHODS.find((p) => p.value === v)?.label ?? v;
 
 export interface ConfigRow {
-  id: number; name: string; offeringId: number | null; version: number; effectiveFrom: string; active: boolean;
+  id: number; name: string; courseId: number | null; version: number; effectiveFrom: string; active: boolean;
   data: Record<string, unknown>;
 }
 export interface SeriesRow { id: number; docType: string; prefix: string; year: number; padding: number; nextNumber: number; resetYearly: boolean; example: string }
-export interface OfferingOption { id: number; title: string; course: string; level: string | null }
+export interface CourseOption { id: number; title: string; level: string }
 
 function rec(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
@@ -67,7 +67,7 @@ export function toConfigRows(raw: unknown): ConfigRow[] {
   return (Array.isArray(raw) ? raw : []).map((r) => {
     const o = rec(r);
     return {
-      id: asNumber(o.id), name: asString(o.name), offeringId: o.offeringId === null || o.offeringId === undefined ? null : asNumber(o.offeringId),
+      id: asNumber(o.id), name: asString(o.name), courseId: o.courseId === null || o.courseId === undefined ? null : asNumber(o.courseId),
       version: asNumber(o.version) || 1, effectiveFrom: asString(o.effectiveFrom), active: o.active === true, data: rec(o.data),
     };
   });
@@ -81,10 +81,10 @@ export function toSeriesRows(raw: unknown): SeriesRow[] {
     };
   });
 }
-export function toOfferingOptions(raw: unknown): OfferingOption[] {
+export function toCourseOptions(raw: unknown): CourseOption[] {
   return (Array.isArray(raw) ? raw : []).map((r) => {
     const o = rec(r);
-    return { id: asNumber(o.id), title: asString(o.title), course: asString(o.course), level: o.level ? asString(o.level) : null };
+    return { id: asNumber(o.id), title: asString(o.title), level: asString(o.level) };
   });
 }
 
@@ -97,13 +97,13 @@ export interface FormBand { min: string; max: string; grade: string; points: str
 export interface SettingForm {
   name: string; active: boolean;
   // rule
-  offeringId: string; effectiveFrom: string; ruleType: string; reattempt: 'Best' | 'Latest'; autoIssue: boolean; components: FormComponent[];
+  courseId: string; effectiveFrom: string; ruleType: string; reattempt: 'Best' | 'Latest'; autoIssue: boolean; components: FormComponent[];
   // template
   docType: string; level: string; fields: string[]; signatoryIds: number[]; backContent: string; backgroundKey: string;
   // signatory
   designation: string; validFrom: string; validTo: string; signatureKey: string;
   // grading
-  scaleMax: string; passMinimum: string; passRule: string; cgpaMethod: string; bands: FormBand[]; offeringIds: number[];
+  scaleMax: string; passMinimum: string; passRule: string; cgpaMethod: string; bands: FormBand[]; courseIds: number[];
   // number series
   prefix: string; year: string; padding: string; nextNumber: string; resetYearly: boolean;
   // courier
@@ -141,10 +141,10 @@ export function todayYmd(): string {
 export function emptyForm(): SettingForm {
   return {
     name: '', active: true,
-    offeringId: '', effectiveFrom: todayYmd(), ruleType: 'Assignment only', reattempt: 'Best', autoIssue: false, components: presetComponents('Assignment only'),
+    courseId: '', effectiveFrom: todayYmd(), ruleType: 'Assignment only', reattempt: 'Best', autoIssue: false, components: presetComponents('Assignment only'),
     docType: 'certificate', level: '', fields: PRINT_FIELDS.filter((f) => f !== 'Photo'), signatoryIds: [], backContent: '', backgroundKey: '',
     designation: '', validFrom: todayYmd(), validTo: '', signatureKey: '',
-    scaleMax: '10', passMinimum: '40', passRule: 'every_mandatory_subject', cgpaMethod: 'credit_weighted', bands: DEFAULT_BANDS.map((b) => ({ ...b })), offeringIds: [],
+    scaleMax: '10', passMinimum: '40', passRule: 'every_mandatory_subject', cgpaMethod: 'credit_weighted', bands: DEFAULT_BANDS.map((b) => ({ ...b })), courseIds: [],
     prefix: '', year: String(new Date().getFullYear()), padding: '6', nextNumber: '1', resetYearly: true,
     trackingUrlPattern: 'https://',
   };
@@ -163,7 +163,7 @@ export function formFromRow(tab: SettingTab, row: ConfigRow | SeriesRow): Settin
   const common = { ...base, name: r.name, active: r.active };
   switch (tab) {
     case 'rule': return {
-      ...common, offeringId: r.offeringId === null ? '' : String(r.offeringId), effectiveFrom: r.effectiveFrom || base.effectiveFrom,
+      ...common, courseId: r.courseId === null ? '' : String(r.courseId), effectiveFrom: r.effectiveFrom || base.effectiveFrom,
       ruleType: asString(d.ruleType) || 'Custom', reattempt: d.reattempt === 'Latest' ? 'Latest' : 'Best', autoIssue: d.autoIssue === true,
       components: (Array.isArray(d.components) ? d.components : []).map((c) => {
         const o = rec(c);
@@ -175,14 +175,14 @@ export function formFromRow(tab: SettingTab, row: ConfigRow | SeriesRow): Settin
       }),
     };
     case 'template': return {
-      ...common, offeringId: r.offeringId === null ? '' : String(r.offeringId), effectiveFrom: r.effectiveFrom || base.effectiveFrom,
+      ...common, courseId: r.courseId === null ? '' : String(r.courseId), effectiveFrom: r.effectiveFrom || base.effectiveFrom,
       docType: asString(d.docType) || 'certificate', level: asString(d.level), fields: (Array.isArray(d.fields) ? d.fields : []).map(asString),
       signatoryIds: (Array.isArray(d.signatoryIds) ? d.signatoryIds : []).map(asNumber), backContent: asString(d.backContent), backgroundKey: asString(d.backgroundKey),
     };
     case 'signatory': return { ...common, designation: asString(d.designation), validFrom: asString(d.validFrom) || base.validFrom, validTo: asString(d.validTo), signatureKey: asString(d.signatureKey) };
     case 'grading': return {
       ...common, scaleMax: s(d.scaleMax), passMinimum: s(d.passMinimum), passRule: asString(d.passRule) || 'every_mandatory_subject', cgpaMethod: asString(d.cgpaMethod) || 'credit_weighted',
-      offeringIds: (Array.isArray(d.offeringIds) ? d.offeringIds : []).map(asNumber),
+      courseIds: (Array.isArray(d.courseIds) ? d.courseIds : []).map(asNumber),
       bands: (Array.isArray(d.bands) ? d.bands : []).map((b) => { const o = rec(b); return { min: s(o.min), max: s(o.max), grade: asString(o.grade), points: s(o.points) }; }),
     };
     case 'courier': return { ...common, trackingUrlPattern: asString(d.trackingUrlPattern) };
@@ -195,19 +195,19 @@ export function buildPayload(tab: SettingTab, f: SettingForm, id: number | null)
   const idPart = id ? { id } : {};
   switch (tab) {
     case 'rule': return {
-      ...idPart, offering_id: Number(f.offeringId) || 0, effective_from: f.effectiveFrom, active: f.active,
+      ...idPart, course_id: Number(f.courseId) || 0, effective_from: f.effectiveFrom, active: f.active,
       data: { ruleType: f.ruleType, reattempt: f.reattempt, autoIssue: f.autoIssue, components: f.components.map((c) => ({ ...c, minimum: Number(c.minimum), count: Number(c.count), theory: Number(c.theory), practical: Number(c.practical) })) },
     };
     case 'template': return {
-      ...idPart, name: f.name, offering_id: f.offeringId ? Number(f.offeringId) : null, effective_from: f.effectiveFrom, active: f.active,
-      data: { docType: f.docType, level: f.offeringId ? null : f.level || null, fields: f.fields, signatoryIds: f.signatoryIds, backContent: f.backContent, backgroundKey: f.backgroundKey || null },
+      ...idPart, name: f.name, course_id: f.courseId ? Number(f.courseId) : null, effective_from: f.effectiveFrom, active: f.active,
+      data: { docType: f.docType, level: f.courseId ? null : f.level || null, fields: f.fields, signatoryIds: f.signatoryIds, backContent: f.backContent, backgroundKey: f.backgroundKey || null },
     };
     case 'number_series': return { ...idPart, doc_type: f.docType, prefix: f.prefix, year: Number(f.year), padding: Number(f.padding), next_number: Number(f.nextNumber), reset_yearly: f.resetYearly };
     case 'signatory': return { ...idPart, name: f.name, active: f.active, data: { designation: f.designation, validFrom: f.validFrom, validTo: f.validTo || null, signatureKey: f.signatureKey } };
     case 'grading': return {
       ...idPart, name: f.name, active: f.active,
       data: {
-        scaleMax: Number(f.scaleMax), passMinimum: Number(f.passMinimum), passRule: f.passRule, cgpaMethod: f.cgpaMethod, offeringIds: f.offeringIds,
+        scaleMax: Number(f.scaleMax), passMinimum: Number(f.passMinimum), passRule: f.passRule, cgpaMethod: f.cgpaMethod, courseIds: f.courseIds,
         bands: f.bands.map((b) => ({ min: Number(b.min), max: Number(b.max), grade: b.grade.trim(), points: Number(b.points) })),
       },
     };

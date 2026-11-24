@@ -64,7 +64,7 @@ const snapshot: CredentialSnapshot = {
   cgpa: '8.50', grade: 'A', result: 'Pass', examSession: '2026-11', completionDate: '2026-11-01', subjects: [], gradingName: 'g', ruleVersion: 1,
   template: { id: null, name: 'TTII layout', version: null, docType: 'certificate' }, signatoryIds: [], issueDate: '2026-11-14', generatedAt: '2026-11-14T00:00:00Z',
 };
-function publicFake(docs: Row[], inScope = true) {
+function publicFake(docs: Row[]) {
   const scans: Row[] = [];
   const alerts: Row[] = [];
   const notices: Row[] = [];
@@ -78,7 +78,6 @@ function publicFake(docs: Row[], inScope = true) {
         d.last_scanned_at = data.last_scanned_at;
       },
     },
-    credential_offering_settings: { findUnique: async () => ({ issued_by_ttii: inScope }) },
     credential_scans: {
       create: async ({ data }: { data: Row }) => { const r = { id: scans.length + 1, ...data }; scans.push(r); return r; },
       findMany: async ({ where }: { where: { ip: string } }) => scans.filter((s) => s.ip === where.ip && s.status === 'not_found').map((s) => ({ ...s, created_at: s.created_at })),
@@ -145,9 +144,9 @@ describe('public lookup', () => {
     for (let i = 0; i < 22; i += 1) await svc.lookup(`TTII-MISS-${i}`, ctx);
     expect(f.alerts.filter((a) => a.type === 'not_found_attempts')).toHaveLength(1);
   });
-  test('an issued document keeps verifying after its offering is switched off "issued by TTII"', async () => {
+  test('an issued document keeps verifying after its course leaves the TTII scope', async () => {
     // Regression: printed QR codes must never stop verifying because of a later settings change.
-    const f = publicFake([doc()], false);
+    const f = publicFake([doc()]);
     const out = await new CredentialPublicService(f.prisma).lookup('TTII-AAAA-BBBB-CCCC', ctx);
     expect(out.data?.status).toBe('valid');
     expect(f.scans[0]?.document_id).not.toBeNull();

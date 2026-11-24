@@ -15,12 +15,12 @@ const missingTable = Object.assign(new Error('The table `credential_config` does
 
 interface Cfg { id: number; category: string; name: string; offering_id: number | null; version: number; effective_from: Date | null; is_active: boolean; data: string | null; deleted_at: Date | null; updated_at: Date | null; created_at: Date | null }
 
-function world(opts: { issued?: number[]; missing?: boolean; docs?: Array<{ offering_id: number; document_no: string }> } = {}) {
+function world(opts: { courses?: number[]; offeringCourse?: Record<number, number>; missing?: boolean; docs?: Array<{ offering_id: number; document_no: string }> } = {}) {
   const cfg: Cfg[] = [];
   const audit: Array<{ action: string; entity: string; entity_id: number | null; before_json: string | null; after_json: string | null; actor_user_id: number | null }> = [];
   const series: Array<{ id: number; doc_type: string; prefix: string; year: number; padding: number; next_number: number; reset_yearly: boolean }> = [];
   const offeringSettings = new Map<number, { offering_id: number; issued_by_ttii: boolean; default_delivery_mode: string; level: string | null }>();
-  for (const id of opts.issued ?? [1]) offeringSettings.set(id, { offering_id: id, issued_by_ttii: true, default_delivery_mode: 'digital', level: null });
+  const ttiiCourses = opts.courses ?? [1];
   let seq = 0;
   const gate = () => { if (opts.missing) throw missingTable; };
   const matches = (row: Cfg, where: Record<string, unknown> = {}) => Object.entries(where).every(([k, v]) => {
@@ -56,7 +56,15 @@ function world(opts: { issued?: number[]; missing?: boolean; docs?: Array<{ offe
         return Promise.resolve(next);
       },
     },
-    offerings: { findFirst: (a: { where: { id: number } }) => Promise.resolve(a.where.id < 100 ? { id: a.where.id } : null) },
+    offerings: {
+      findFirst: (a: { where: { id: number } }) => Promise.resolve(a.where.id < 100 ? { id: a.where.id } : null),
+      findMany: (a: { where: { id: { in: number[] } } }) => Promise.resolve(a.where.id.in.filter((id) => opts.offeringCourse?.[id] !== undefined).map((id) => ({ id, course_id: opts.offeringCourse?.[id] }))),
+    },
+    // TTII scope: a TTII partner whose combinations cover `ttiiCourses`.
+    certification_partners: { findMany: () => Promise.resolve([{ id: 1, partner_code: 'ttii' }, { id: 2, partner_code: 'MSU' }]) },
+    certificate_combination_partners: { findMany: () => Promise.resolve(ttiiCourses.map((c) => ({ combination_id: 100 + c }))) },
+    certificate_combinations: { findMany: () => Promise.resolve(ttiiCourses.map((c) => ({ id: 100 + c, course_id: c }))) },
+    course: { findMany: (a: { where: { id: { in: number[] } } }) => Promise.resolve(a.where.id.in.map((id) => ({ id, title: id === 2 ? 'PG Diploma in Montessori' : `Course ${id}` }))) },
     credential_documents: {
       count: (a: { where: { offering_id: number } }) => Promise.resolve((opts.docs ?? []).filter((d) => d.offering_id === a.where.offering_id).length),
       findFirst: (a: { where: { document_no: string } }) => Promise.resolve((opts.docs ?? []).find((d) => d.document_no === a.where.document_no) ? { id: 1 } : null),
@@ -73,7 +81,7 @@ function world(opts: { issued?: number[]; missing?: boolean; docs?: Array<{ offe
 }
 
 const ruleBody = (over: Record<string, unknown> = {}) => ({
-  offering_id: 1, effective_from: '2026-11-12', active: true,
+  course_id: 1, effective_from: '2026-11-12', active: true,
   data: { ruleType: 'Assignment only', reattempt: 'Best', autoIssue: false, components: presetComponents('Assignment only') },
   ...over,
 });
@@ -83,7 +91,8 @@ describe('completion rules: versioning and audit', () => {
     const w = world();
     const saved = await w.service.save(7, 'rule', ruleBody());
     expect(saved).toMatchObject({ status: 1, data: { id: 1 } });
-    expect(w.cfg[0]).toMatchObject({ version: 1, offering_id: 1 });
+    expect(w.cfg[0]).toMatchObject({ version: 1, offering_id: null });
+    expect(JSON.parse(w.cfg[0]?.data ?? '{}')).toMatchObject({ courseId: 1 });
     expect(w.audit).toHaveLength(1);
     expect(w.audit[0]).toMatchObject({ action: 'Create', entity: 'Completion Rule', actor_user_id: 7, before_json: null });
     expect(await w.service.remove(7, 'rule', 1)).toEqual({ status: 0, message: 'Active rule versions must be retained.' });
@@ -115,9 +124,10 @@ describe('completion rules: versioning and audit', () => {
     expect((await w.service.list('rule')).rows).toEqual([]);
   });
 
-  test('refusals: offering not TTII = Yes, no components, bad percentages', async () => {
+  test('refusals: non-TTII course, no course, no components, bad percentages', async () => {
     const w = world();
-    expect((await w.service.save(7, 'rule', ruleBody({ offering_id: 2 }))).message).toBe('Choose an offering marked Credential issued by TTII = Yes.');
+    expect((await w.service.save(7, 'rule', ruleBody({ course_id: 2 }))).message).toBe('Choose a TTII course (its certificate combination must include TTII).');
+    expect((await w.service.save(7, 'rule', ruleBody({ course_id: undefined }))).message).toBe('Select a TTII course.');
     expect((await w.service.save(7, 'rule', ruleBody({ data: { components: [] } }))).message).toBe('Add at least one completion component.');
     const bad = { components: [{ componentType: 'Exams', minimum: 120 }] };
     expect((await w.service.save(7, 'rule', ruleBody({ data: bad }))).message).toBe('Minimum percentages must be 0–100 and assignment counts must be positive whole numbers.');
@@ -126,14 +136,34 @@ describe('completion rules: versioning and audit', () => {
     expect(w.audit).toHaveLength(0);
   });
 
-  test('the list hides rules and course templates of offerings that stopped being TTII = Yes, but keeps level templates', async () => {
-    const w = world({ issued: [1] });
+  test('the list hides rules and course templates of non-TTII courses, keeps level templates, maps legacy offering rows to their course', async () => {
+    const w = world({ courses: [1], offeringCourse: { 5: 1, 6: 9 } });
     await w.service.save(7, 'rule', ruleBody());
     const tpl = { name: 'Level cert', effective_from: '2026-11-12', data: { docType: 'certificate', level: 'Diploma', fields: ['Learner name'] } };
     await w.service.save(7, 'template', tpl);
-    w.offeringSettings.get(1)!.issued_by_ttii = false;
-    expect((await w.service.list('rule')).rows).toEqual([]);
+    // Legacy rows bound to an offering: course 1 (TTII) is shown, course 9 (not TTII) is hidden.
+    w.cfg.push({ id: 90, category: 'rule', name: '', offering_id: 5, version: 1, effective_from: null, is_active: true, data: '{}', deleted_at: null, updated_at: null, created_at: null });
+    w.cfg.push({ id: 91, category: 'rule', name: '', offering_id: 6, version: 1, effective_from: null, is_active: true, data: '{}', deleted_at: null, updated_at: null, created_at: null });
+    // A rule whose course stopped being TTII.
+    w.cfg.push({ id: 92, category: 'rule', name: '', offering_id: null, version: 1, effective_from: null, is_active: true, data: JSON.stringify({ courseId: 4 }), deleted_at: null, updated_at: null, created_at: null });
+    const rules = (await w.service.list('rule')).rows;
+    expect(rules.map((r) => [r.id, r.courseId])).toEqual([[1, 1], [90, 1]]);
     expect((await w.service.list('template')).rows).toHaveLength(1);
+  });
+
+  test('rule versions count per course, not across courses', async () => {
+    const w = world({ courses: [1, 2] });
+    await w.service.save(7, 'rule', ruleBody());
+    await w.service.save(7, 'rule', ruleBody({ course_id: 2 }));
+    expect(w.cfg.map((r) => r.version)).toEqual([1, 1]);
+    await w.service.save(7, 'rule', ruleBody({ id: 1, effective_from: '2026-12-01' }));
+    expect(w.cfg.map((r) => r.version)).toEqual([1, 1, 2]);
+  });
+
+  test('options() returns the TTII courses with a level derived from the title', async () => {
+    const w = world({ courses: [1, 2] });
+    const out = await w.service.options();
+    expect(out.courses).toEqual([{ id: 2, title: 'PG Diploma in Montessori', level: 'PG Diploma' }, { id: 1, title: 'Course 1', level: 'Certificate' }].sort((x, y) => x.title.localeCompare(y.title)));
   });
 });
 
@@ -156,16 +186,19 @@ describe('templates: versioning by name, validation', () => {
 
   test('validation messages', () => {
     expect(parseTemplateInput(body({ data: { docType: 'certificate', level: 'Diploma', fields: [] } }))).toEqual({ ok: false, message: 'Select at least one field to print.' });
-    expect(parseTemplateInput(body({ data: { docType: 'certificate', fields: ['QR'] } }))).toEqual({ ok: false, message: 'Apply the template to a course offering or a level.' });
+    expect(parseTemplateInput(body({ data: { docType: 'certificate', fields: ['QR'] } }))).toEqual({ ok: false, message: 'Apply the template to a course or a level.' });
     expect(parseTemplateInput(body({ data: { docType: 'certificate', level: 'Diploma', fields: ['QR'], backgroundKey: 'https://evil/x.png' } })).ok).toBe(false);
-    const course = parseTemplateInput(body({ offering_id: 3, data: { docType: 'marksheet', level: 'Diploma', fields: ['QR'] } }));
+    const course = parseTemplateInput(body({ course_id: 3, data: { docType: 'marksheet', level: 'Diploma', fields: ['QR'] } }));
     expect(course.ok && course.value.data.level).toBeNull();
   });
 
-  test('a course-bound template must be TTII = Yes', async () => {
-    const w = world({ issued: [1] });
-    const res = await w.service.save(1, 'template', body({ offering_id: 5, data: { docType: 'certificate', fields: ['QR'] } }));
-    expect(res.message).toBe('Choose an offering marked Credential issued by TTII = Yes.');
+  test('a course-bound template must be a TTII course and keeps the course in data', async () => {
+    const w = world({ courses: [1] });
+    const res = await w.service.save(1, 'template', body({ course_id: 5, data: { docType: 'certificate', fields: ['QR'] } }));
+    expect(res.message).toBe('Choose a TTII course (its certificate combination must include TTII).');
+    const ok = await w.service.save(1, 'template', body({ course_id: 1, data: { docType: 'certificate', fields: ['QR'] } }));
+    expect(ok.status).toBe(1);
+    expect(JSON.parse(w.cfg[0]?.data ?? '{}')).toMatchObject({ courseId: 1, level: null });
   });
 });
 
@@ -244,28 +277,39 @@ describe('delivery settings', () => {
   });
 });
 
-describe('offering credential fields', () => {
-  test('upserts by offering, validates, audits', async () => {
-    const w = world({ issued: [] });
-    const created = await w.service.saveOfferingSettings(4, { offering_id: 9, issued_by_ttii: true, default_delivery_mode: 'via_centre', level: 'Diploma' });
-    expect(created).toMatchObject({ status: 1, data: { offeringId: 9, issuedByTtii: true, defaultDeliveryMode: 'via_centre', level: 'Diploma' } });
-    await w.service.saveOfferingSettings(4, { offering_id: 9, issued_by_ttii: false, default_delivery_mode: 'digital', level: '' });
-    expect(w.offeringSettings.get(9)).toMatchObject({ issued_by_ttii: false, level: null });
+describe('offering credential fields (delivery mode and level overrides only)', () => {
+  test('upserts by offering without issued_by_ttii, validates, audits', async () => {
+    const w = world();
+    const created = await w.service.saveOfferingSettings(4, { offering_id: 9, default_delivery_mode: 'via_centre', level: 'Diploma' });
+    expect(created).toMatchObject({ status: 1, data: { offeringId: 9, defaultDeliveryMode: 'via_centre', level: 'Diploma' } });
+    expect(w.offeringSettings.get(9)).toMatchObject({ issued_by_ttii: true });
+    await w.service.saveOfferingSettings(4, { offering_id: 9, default_delivery_mode: 'digital', level: '' });
+    expect(w.offeringSettings.get(9)).toMatchObject({ level: null, default_delivery_mode: 'digital' });
     expect(w.audit.map((a) => a.action)).toEqual(['Create', 'Edit']);
-    expect((await w.service.saveOfferingSettings(4, { offering_id: 9, default_delivery_mode: 'digital' })).status).toBe(0);
-    expect((await w.service.saveOfferingSettings(4, { offering_id: 9, issued_by_ttii: true, default_delivery_mode: 'pigeon' })).status).toBe(0);
-    expect((await w.service.saveOfferingSettings(4, { offering_id: 9, issued_by_ttii: true, level: 'PhD' })).status).toBe(0);
-    expect((await w.service.saveOfferingSettings(4, { offering_id: 500, issued_by_ttii: true })).message).toBe('Offering not found.');
-    expect((await w.service.listOfferingSettings()).rows).toHaveLength(1);
+    expect((await w.service.saveOfferingSettings(4, { offering_id: 9, default_delivery_mode: 'pigeon' })).status).toBe(0);
+    expect((await w.service.saveOfferingSettings(4, { offering_id: 9, level: 'PhD' })).status).toBe(0);
+    expect((await w.service.saveOfferingSettings(4, { offering_id: 500 })).message).toBe('Offering not found.');
+    expect((await w.service.listOfferingSettings()).rows).toEqual([{ offeringId: 9, defaultDeliveryMode: 'digital', level: null }]);
   });
 
-  test('cannot switch "issued by TTII" off once credentials exist for the offering (printed QRs keep their scope)', async () => {
-    const w = world({ issued: [3], docs: [{ offering_id: 3, document_no: 'TTII/CERT/2026/000001' }] });
-    const off = await w.service.saveOfferingSettings(4, { offering_id: 3, issued_by_ttii: false, default_delivery_mode: 'digital' });
-    expect(off.status).toBe(0);
-    expect(off.message).toContain('must stay Yes');
-    expect(w.offeringSettings.get(3)?.issued_by_ttii).toBe(true);
-    expect((await w.service.saveOfferingSettings(4, { offering_id: 3, issued_by_ttii: true, default_delivery_mode: 'via_centre' })).status).toBe(1);
+  test('a legacy payload that still sends issued_by_ttii (even false) is accepted and the flag is not changed', async () => {
+    const w = world({ docs: [{ offering_id: 3, document_no: 'TTII/CERT/2026/000001' }] });
+    await w.service.saveOfferingSettings(4, { offering_id: 3, default_delivery_mode: 'digital' });
+    const out = await w.service.saveOfferingSettings(4, { offering_id: 3, issued_by_ttii: false, default_delivery_mode: 'via_centre' });
+    expect(out.status).toBe(1);
+    expect(w.offeringSettings.get(3)).toMatchObject({ issued_by_ttii: true, default_delivery_mode: 'via_centre' });
+  });
+});
+
+describe('grading schemes bind to TTII courses', () => {
+  const grading = (courseIds: number[]) => ({ name: 'Scale', data: { scaleMax: 10, passMinimum: 40, courseIds, bands: [{ min: 0, max: 100, grade: 'A', points: 10 }] } });
+  test('saves courseIds for TTII courses only and lists legacy offeringIds as their courses', async () => {
+    const w = world({ courses: [1], offeringCourse: { 5: 1 } });
+    expect((await w.service.save(1, 'grading', grading([1, 7]))).message).toBe('Choose TTII courses (courses whose certificate combination includes TTII).');
+    expect((await w.service.save(1, 'grading', grading([1]))).status).toBe(1);
+    w.cfg.push({ id: 50, category: 'grading', name: 'Old', offering_id: null, version: 1, effective_from: null, is_active: true, data: JSON.stringify({ offeringIds: [5] }), deleted_at: null, updated_at: null, created_at: null });
+    const rows = (await w.service.list('grading')).rows;
+    expect(rows.map((r) => (r.data as { courseIds: number[] }).courseIds)).toEqual([[1], [1]]);
   });
 });
 
@@ -277,7 +321,7 @@ describe('before the migration (tables missing)', () => {
     expect(await w.service.listOfferingSettings()).toMatchObject({ ready: false, rows: [] });
     expect((await w.service.getDelivery()).settings.overdueDays).toBe(10);
     expect(await w.service.save(1, 'hold_reason', { name: 'x' })).toEqual({ status: 0, message: NOT_SET_UP_MESSAGE });
-    expect(await w.service.saveOfferingSettings(1, { offering_id: 1, issued_by_ttii: true })).toEqual({ status: 0, message: NOT_SET_UP_MESSAGE });
+    expect(await w.service.saveOfferingSettings(1, { offering_id: 1 })).toEqual({ status: 0, message: NOT_SET_UP_MESSAGE });
     expect(await w.service.saveDelivery(1, { overdue_days: 10, ready_days: 3 })).toEqual({ status: 0, message: NOT_SET_UP_MESSAGE });
   });
 });

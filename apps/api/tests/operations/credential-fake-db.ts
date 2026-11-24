@@ -89,6 +89,7 @@ export const TABLES = [
   'credential_delivery_items', 'credential_documents', 'credential_dispatch_batches', 'credential_delivery_events',
   'credential_document_events', 'credential_config', 'credential_offering_settings', 'credential_learner_state',
   'credential_notifications', 'credential_scan_alerts', 'credential_scans', 'enrol', 'course', 'centres', 'users', 'offerings',
+  'certification_partners', 'certificate_combinations', 'certificate_combination_partners',
 ] as const;
 
 export function makeFakeDb(): Record<(typeof TABLES)[number], FakeTable> & { $transaction: <T>(fn: (tx: unknown) => Promise<T>) => Promise<T> } {
@@ -100,4 +101,13 @@ export function makeFakeDb(): Record<(typeof TABLES)[number], FakeTable> & { $tr
   const withTx = db as Record<(typeof TABLES)[number], FakeTable> & { $transaction: <T>(fn: (tx: unknown) => Promise<T>) => Promise<T> };
   withTx.$transaction = (fn) => fn(withTx);
   return withTx;
+}
+
+/** Seed the TTII partner and one TTII combination per course id (scope = TTII courses). */
+export function seedTtiiCourses(db: ReturnType<typeof makeFakeDb>, courseIds: number[]): void {
+  const partner = db.certification_partners.seed({ partner_code: 'TTII', name: 'TTII', deleted_at: null });
+  courseIds.forEach((courseId) => {
+    const combo = db.certificate_combinations.seed({ course_id: courseId, combination_code: 'TTII', status: 'active', deleted_at: null });
+    db.certificate_combination_partners.seed({ combination_id: combo.id, partner_id: partner.id });
+  });
 }

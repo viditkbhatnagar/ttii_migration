@@ -5,6 +5,7 @@ import {
   DEFAULT_DELIVERY_SETTINGS, NOT_SET_UP_MESSAGE, isMissingTable, parseConfigData,
   type ConfigCategory, type DeliverySettingsData,
 } from './credential-types.js';
+import { boundCourseId, gradingCourseIds, levelFromCourseTitle, loadCourseOfOffering, ttiiCourseIds } from './credential-scope.js';
 import { formatDocumentNo } from './credential-issue-model.js';
 import {
   SETTINGS_FILE_PREFIX, dateToYmd, isDeliveryMode, isLevel, parseCourierInput, parseDeliverySettings, parseGradingInput,
@@ -30,7 +31,7 @@ export function isSettingCategory(value: unknown): value is SettingCategory {
 }
 
 export interface ConfigRowView {
-  id: number; category: string; name: string; offeringId: number | null; version: number;
+  id: number; category: string; name: string; offeringId: number | null; /** Rules/templates: the bound course (data.courseId, or a legacy offering row's course). */ courseId: number | null; version: number;
   effectiveFrom: string; active: boolean; data: unknown; updatedAt: string;
 }
 interface ConfigRow {
@@ -42,10 +43,12 @@ const iso = (d: Date | null | undefined): string => (d instanceof Date && !Numbe
 function parseData(raw: string | null): unknown {
   return parseConfigData<Record<string, unknown>>(raw, {});
 }
-function view(row: ConfigRow): ConfigRowView {
+function view(row: ConfigRow, courseOfOffering: ReadonlyMap<number, number> = new Map()): ConfigRowView {
+  const data = parseData(row.data) as Record<string, unknown>;
+  const courseId = row.category === 'rule' || row.category === 'template' ? boundCourseId(row, data, courseOfOffering) : null;
   return {
-    id: row.id, category: row.category, name: row.name, offeringId: row.offering_id, version: row.version,
-    effectiveFrom: dateToYmd(row.effective_from), active: row.is_active, data: parseData(row.data), updatedAt: iso(row.updated_at ?? row.created_at),
+    id: row.id, category: row.category, name: row.name, offeringId: row.offering_id, courseId, version: row.version,
+    effectiveFrom: dateToYmd(row.effective_from), active: row.is_active, data, updatedAt: iso(row.updated_at ?? row.created_at),
   };
 }
 /** The audit snapshot of a row (data parsed so before/after read as JSON). */
@@ -60,7 +63,7 @@ function seriesView(r: SeriesRow): SeriesView {
   };
 }
 
-export interface OfferingCredentialView { offeringId: number; issuedByTtii: boolean; defaultDeliveryMode: string; level: string | null }
+export interface OfferingCredentialView { offeringId: number; defaultDeliveryMode: string; level: string | null }
 
 export class CredentialSettingsService {
   constructor(private readonly prisma: PrismaClient = getPrismaClient()) {}
@@ -88,28 +91,24 @@ export class CredentialSettingsService {
     });
   }
 
-  private async issuedOfferingIds(): Promise<Set<number>> {
-    const rows = await this.prisma.credential_offering_settings.findMany({ where: { issued_by_ttii: true }, select: { offering_id: true } });
-    return new Set(rows.map((r) => r.offering_id));
+  /** The offering → course map for the legacy offering-bound rows among `rows`. */
+  private courseMapFor(rows: ConfigRow[]): Promise<Map<number, number>> {
+    const legacyGrading = rows.flatMap((r) => (parseData(r.data) as { offeringIds?: unknown }).offeringIds).filter((v): v is number => typeof v === 'number');
+    return loadCourseOfOffering(this.prisma, [...rows.map((r) => r.offering_id).filter((v): v is number => v !== null), ...legacyGrading]);
   }
 
   // ── Lookups for the editors ────────────────────────────────────────────────
-  /** TTII = Yes offerings (title + course) for the rule / template / grading selects. */
-  async options(): Promise<{ ready: boolean; message: string; offerings: Array<{ id: number; title: string; course: string; level: string | null }> }> {
-    const r = await this.guarded<Array<{ id: number; title: string; course: string; level: string | null }>>([], async () => {
-      const settings = await this.prisma.credential_offering_settings.findMany({ where: { issued_by_ttii: true } });
-      if (settings.length === 0) return [];
-      const offerings = await this.prisma.offerings.findMany({
-        where: { id: { in: settings.map((s) => s.offering_id) }, deleted_at: null }, select: { id: true, title: true, course_id: true },
-      });
-      const courses = await this.prisma.course.findMany({ where: { id: { in: [...new Set(offerings.map((o) => o.course_id))] } }, select: { id: true, title: true } });
-      const courseTitle = new Map(courses.map((c) => [c.id, c.title ?? '']));
-      const levelOf = new Map(settings.map((s) => [s.offering_id, s.level]));
-      return offerings
-        .map((o) => ({ id: o.id, title: o.title ?? '', course: courseTitle.get(o.course_id) ?? '', level: levelOf.get(o.id) ?? null }))
-        .sort((a, b) => a.title.localeCompare(b.title));
+  /** The TTII courses (those with a TTII certificate combination) for the rule / template / grading selects. */
+  async options(): Promise<{ ready: boolean; message: string; courses: Array<{ id: number; title: string; level: string }> }> {
+    const r = await this.guarded<Array<{ id: number; title: string; level: string }>>([], async () => {
+      const ids = [...await ttiiCourseIds(this.prisma)];
+      if (ids.length === 0) return [];
+      const courses = await this.prisma.course.findMany({ where: { id: { in: ids } }, select: { id: true, title: true } });
+      return courses
+        .map((c) => ({ id: c.id, title: (c.title ?? '').trim(), level: levelFromCourseTitle(c.title) }))
+        .sort((x, y) => x.title.localeCompare(y.title));
     });
-    return { ready: r.ready, message: r.message, offerings: r.value };
+    return { ready: r.ready, message: r.message, courses: r.value };
   }
 
   // ── Config rows (rules, templates, signatories, grading, hold reasons, couriers) ─
@@ -118,12 +117,17 @@ export class CredentialSettingsService {
       const rows = (await this.prisma.credential_config.findMany({
         where: { category, deleted_at: null }, orderBy: [{ id: 'asc' }],
       })) as ConfigRow[];
-      let visible = rows;
-      if (category === 'rule' || category === 'template') {
-        const issued = await this.issuedOfferingIds();
-        visible = rows.filter((row) => (row.offering_id === null ? category === 'template' : issued.has(row.offering_id)));
+      const courseOfOffering = await this.courseMapFor(rows);
+      if (category === 'grading') {
+        return rows.map((row) => {
+          const v = view(row, courseOfOffering);
+          return { ...v, data: { ...(v.data as Record<string, unknown>), courseIds: gradingCourseIds(v.data as Record<string, unknown>, courseOfOffering) } };
+        });
       }
-      return visible.map(view);
+      if (category !== 'rule' && category !== 'template') return rows.map((row) => view(row));
+      const ttii = await ttiiCourseIds(this.prisma);
+      return rows.map((row) => view(row, courseOfOffering))
+        .filter((v) => (v.courseId === null ? category === 'template' : ttii.has(v.courseId)));
     });
     return { ready: r.ready, message: r.message, rows: r.value };
   }
@@ -154,10 +158,10 @@ export class CredentialSettingsService {
     const { name, active, data } = parsed.value;
     const payload = data === undefined ? null : JSON.stringify(data);
     if (category === 'grading' && data) {
-      const linked = (data as { offeringIds: number[] }).offeringIds;
+      const linked = (data as { courseIds: number[] }).courseIds;
       if (linked.length > 0) {
-        const issued = await this.issuedOfferingIds();
-        if (linked.some((o) => !issued.has(o))) return refuse('Choose offerings marked Credential issued by TTII = Yes.');
+        const ttii = await ttiiCourseIds(this.prisma);
+        if (linked.some((c) => !ttii.has(c))) return refuse('Choose TTII courses (courses whose certificate combination includes TTII).');
       }
     }
     if (existing) {
@@ -175,17 +179,25 @@ export class CredentialSettingsService {
     return done('Saved', { id: created.id });
   }
 
-  private async nextVersion(where: { category: string; offering_id?: number; name?: string }): Promise<number> {
+  private async nextVersion(where: { category: string; name?: string }): Promise<number> {
     const rows = await this.prisma.credential_config.findMany({ where, select: { version: true } });
     return rows.reduce((max, r) => Math.max(max, r.version), 0) + 1;
+  }
+
+  /** Rule versions are per COURSE: the course lives in data.courseId, so the rule rows are filtered here. */
+  private async nextRuleVersion(courseId: number): Promise<number> {
+    const rows = (await this.prisma.credential_config.findMany({ where: { category: 'rule', deleted_at: null } })) as ConfigRow[];
+    const courseOfOffering = await this.courseMapFor(rows);
+    return rows.filter((r) => boundCourseId(r, parseData(r.data) as { courseId?: unknown }, courseOfOffering) === courseId)
+      .reduce((max, r) => Math.max(max, r.version), 0) + 1;
   }
 
   private async saveRule(actor: number | null, existing: ConfigRow | null, raw: Record<string, unknown>): Promise<Outcome<{ id: number }>> {
     const parsed = parseRuleInput(raw);
     if (!parsed.ok) return refuse(parsed.message);
-    const { offeringId, effectiveFrom, active, data } = parsed.value;
-    if (!(await this.issuedOfferingIds()).has(offeringId)) return refuse('Choose an offering marked Credential issued by TTII = Yes.');
-    const base = { category: 'rule', name: '', offering_id: offeringId, effective_from: ymdToDate(effectiveFrom), is_active: active, data: JSON.stringify(data) };
+    const { courseId, effectiveFrom, active, data } = parsed.value;
+    if (!(await ttiiCourseIds(this.prisma)).has(courseId)) return refuse('Choose a TTII course (its certificate combination must include TTII).');
+    const base = { category: 'rule', name: '', offering_id: null, effective_from: ymdToDate(effectiveFrom), is_active: active, data: JSON.stringify(data) };
 
     if (existing && !existing.is_active) {
       const before = snapshot(existing);
@@ -195,12 +207,12 @@ export class CredentialSettingsService {
     }
     if (existing) {
       if (effectiveFrom <= dateToYmd(existing.effective_from)) return refuse('A new rule version needs a later effective-from date.');
-      const version = await this.nextVersion({ category: 'rule', offering_id: offeringId });
+      const version = await this.nextRuleVersion(courseId);
       const created = (await this.prisma.credential_config.create({ data: { ...base, version, created_by: actor, updated_by: actor, updated_at: new Date() } })) as ConfigRow;
       await this.audit(actor, 'Create version', SETTING_ENTITY.rule, created.id, snapshot(existing), snapshot(created));
       return done('New rule version saved', { id: created.id });
     }
-    const version = await this.nextVersion({ category: 'rule', offering_id: offeringId });
+    const version = await this.nextRuleVersion(courseId);
     const created = (await this.prisma.credential_config.create({ data: { ...base, version, created_by: actor, updated_by: actor, updated_at: new Date() } })) as ConfigRow;
     await this.audit(actor, 'Create', SETTING_ENTITY.rule, created.id, null, snapshot(created));
     return done('Saved', { id: created.id });
@@ -209,9 +221,9 @@ export class CredentialSettingsService {
   private async saveTemplate(actor: number | null, existing: ConfigRow | null, raw: Record<string, unknown>): Promise<Outcome<{ id: number }>> {
     const parsed = parseTemplateInput(raw);
     if (!parsed.ok) return refuse(parsed.message);
-    const { name, offeringId, effectiveFrom, active, data } = parsed.value;
-    if (offeringId !== null && !(await this.issuedOfferingIds()).has(offeringId)) return refuse('Choose an offering marked Credential issued by TTII = Yes.');
-    const base = { category: 'template', name, offering_id: offeringId, effective_from: ymdToDate(effectiveFrom), is_active: active, data: JSON.stringify(data) };
+    const { name, courseId, effectiveFrom, active, data } = parsed.value;
+    if (courseId !== null && !(await ttiiCourseIds(this.prisma)).has(courseId)) return refuse('Choose a TTII course (its certificate combination must include TTII).');
+    const base = { category: 'template', name, offering_id: null, effective_from: ymdToDate(effectiveFrom), is_active: active, data: JSON.stringify(data) };
 
     if (existing && !existing.is_active) {
       const before = snapshot(existing);
@@ -329,7 +341,7 @@ export class CredentialSettingsService {
   async listOfferingSettings(): Promise<{ ready: boolean; message: string; rows: OfferingCredentialView[] }> {
     const r = await this.guarded<OfferingCredentialView[]>([], async () => {
       const rows = await this.prisma.credential_offering_settings.findMany();
-      return rows.map((x) => ({ offeringId: x.offering_id, issuedByTtii: x.issued_by_ttii, defaultDeliveryMode: x.default_delivery_mode, level: x.level }));
+      return rows.map((x) => ({ offeringId: x.offering_id, defaultDeliveryMode: x.default_delivery_mode, level: x.level }));
     });
     return { ready: r.ready, message: r.message, rows: r.value };
   }
@@ -338,10 +350,6 @@ export class CredentialSettingsService {
     return this.guardedWrite(async () => {
       const offeringId = Math.trunc(Number(raw.offering_id ?? 0)) || 0;
       if (offeringId <= 0) return refuse('Choose an offering.');
-      if (typeof raw.issued_by_ttii !== 'boolean' && raw.issued_by_ttii !== 0 && raw.issued_by_ttii !== 1 && raw.issued_by_ttii !== '0' && raw.issued_by_ttii !== '1') {
-        return refuse('Choose Yes or No for Credential issued by TTII.');
-      }
-      const issued = raw.issued_by_ttii === true || raw.issued_by_ttii === 1 || raw.issued_by_ttii === '1';
       const mode = raw.default_delivery_mode === undefined || raw.default_delivery_mode === '' ? 'digital' : raw.default_delivery_mode;
       if (!isDeliveryMode(mode)) return refuse('Choose a default delivery mode.');
       const levelRaw = typeof raw.level === 'string' ? raw.level.trim() : '';
@@ -349,14 +357,11 @@ export class CredentialSettingsService {
       const offering = await this.prisma.offerings.findFirst({ where: { id: offeringId, deleted_at: null }, select: { id: true } });
       if (!offering) return refuse('Offering not found.');
       const beforeRow = await this.prisma.credential_offering_settings.findUnique({ where: { offering_id: offeringId } });
-      if (beforeRow?.issued_by_ttii && !issued) {
-        const issuedDocs = await this.prisma.credential_documents.count({ where: { offering_id: offeringId } });
-        if (issuedDocs > 0) return refuse(`Credentials have already been issued for this offering (${issuedDocs}), so "Credential issued by TTII" must stay Yes.`);
-      }
-      const data = { issued_by_ttii: issued, default_delivery_mode: mode, level: levelRaw || null, updated_by: actor, updated_at: new Date() };
-      const after = await this.prisma.credential_offering_settings.upsert({ where: { offering_id: offeringId }, create: { offering_id: offeringId, ...data }, update: data });
-      const toView = (x: { offering_id: number; issued_by_ttii: boolean; default_delivery_mode: string; level: string | null }): OfferingCredentialView =>
-        ({ offeringId: x.offering_id, issuedByTtii: x.issued_by_ttii, defaultDeliveryMode: x.default_delivery_mode, level: x.level });
+      // issued_by_ttii is retired (scope is the learner's certificate combination): kept true on create for compatibility, never read.
+      const data = { default_delivery_mode: mode, level: levelRaw || null, updated_by: actor, updated_at: new Date() };
+      const after = await this.prisma.credential_offering_settings.upsert({ where: { offering_id: offeringId }, create: { offering_id: offeringId, issued_by_ttii: true, ...data }, update: data });
+      const toView = (x: { offering_id: number; default_delivery_mode: string; level: string | null }): OfferingCredentialView =>
+        ({ offeringId: x.offering_id, defaultDeliveryMode: x.default_delivery_mode, level: x.level });
       await this.audit(actor, beforeRow ? 'Edit' : 'Create', SETTING_ENTITY.offering, offeringId, beforeRow ? toView(beforeRow) : null, toView(after));
       return done('Saved', toView(after));
     });

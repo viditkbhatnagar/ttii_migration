@@ -88,7 +88,7 @@ export function DeliverySettingsDialog({ open, onClose, onSaved, api, token }: {
           {dayError ? <p role="alert" className="text-sm text-destructive">{dayError}</p> : null}
           <section className="space-y-2 border-t border-border pt-4">
             <h3 className="text-sm font-semibold">Centre delivery mode overrides</h3>
-            <p className="text-xs text-muted-foreground">A centre without an override uses the course offering&rsquo;s default delivery mode.</p>
+            <p className="text-xs text-muted-foreground">A centre without an override uses the offering&rsquo;s default delivery mode, else Digital only.</p>
             {loading ? <p className="text-sm text-muted-foreground">Loading centres...</p> : centres.length === 0 ? <p className="text-sm text-muted-foreground">No centres.</p> : (
               <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
                 {centres.map((c) => (

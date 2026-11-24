@@ -23,8 +23,8 @@ import { DELIVERY_MODE_OPTIONS, LEVELS } from '../credentials/settings/settings-
 const sectionClass = 'gap-0 border-border/70 shadow-[var(--shadow-soft)]';
 const thisYear = new Date().getFullYear();
 
-interface CredentialFields { issued: 'Yes' | 'No'; mode: string; level: string }
-const EMPTY_CREDENTIAL_FIELDS: CredentialFields = { issued: 'No', mode: 'digital', level: '' };
+interface CredentialFields { mode: string; level: string }
+const EMPTY_CREDENTIAL_FIELDS: CredentialFields = { mode: 'digital', level: '' };
 
 /** Surface a failed save instead of swallowing it. */
 function toastFailure(err: unknown, fallback: string): void {
@@ -114,7 +114,8 @@ export default function AddOfferingPage({ api, session, onNavigate }: AdminPageP
   const confirm = useConfirm();
   const [form, setForm] = useState<OfferingForm>(emptyForm);
   const [saving, setSaving] = useState(false);
-  // Credential Manager (spec 1.12): stored in credential_offering_settings, not on the offering.
+  // Credential Manager: optional per-offering delivery-mode and level overrides (credential_offering_settings).
+  // Who gets TTII credentials is the learner's certificate combination, not an offering switch.
   const [cred, setCred] = useState<CredentialFields>(EMPTY_CREDENTIAL_FIELDS);
   const [credLoaded, setCredLoaded] = useState<CredentialFields>(EMPTY_CREDENTIAL_FIELDS);
   const [credReady, setCredReady] = useState(true);
@@ -286,7 +287,7 @@ export default function AddOfferingPage({ api, session, onNavigate }: AdminPageP
       if (!editId) return;
       const row = toRecords(out.rows).find((r) => asString(r.offeringId) === editId);
       const next: CredentialFields = row
-        ? { issued: row.issuedByTtii === true ? 'Yes' : 'No', mode: asString(row.defaultDeliveryMode) || 'digital', level: asString(row.level) }
+        ? { mode: asString(row.defaultDeliveryMode) || 'digital', level: asString(row.level) }
         : EMPTY_CREDENTIAL_FIELDS;
       setCred(next);
       setCredLoaded(next);
@@ -298,10 +299,10 @@ export default function AddOfferingPage({ api, session, onNavigate }: AdminPageP
   /** Saves the credential fields after the offering itself saved; the offering is never rolled back. */
   const saveCredentialFields = useCallback(async (offeringId: string) => {
     if (!credEditable || !offeringId) return;
-    if (cred.issued === credLoaded.issued && cred.mode === credLoaded.mode && cred.level === credLoaded.level) return;
+    if (cred.mode === credLoaded.mode && cred.level === credLoaded.level) return;
     try {
       const out = await api.saveCredentialOfferingSettings(session.token, {
-        offering_id: Number(offeringId), issued_by_ttii: cred.issued === 'Yes', default_delivery_mode: cred.mode, level: cred.level,
+        offering_id: Number(offeringId), default_delivery_mode: cred.mode, level: cred.level,
       });
       if (out.status !== 1) { toast.error(out.message || 'The offering was saved, but its credential settings were not.'); return; }
       setCredLoaded(cred);
@@ -640,14 +641,8 @@ export default function AddOfferingPage({ api, session, onNavigate }: AdminPageP
         <CardContent className="space-y-4">
           {!credReady ? <p role="status" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">The Credential Manager is not set up yet. Please contact the administrator.</p> : null}
           {credReady && credPerms && !credPerms.settings ? <p role="status" className="text-xs text-muted-foreground">Changing credential settings needs the Credential settings permission.</p> : null}
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div className="space-y-1">
-              <Label htmlFor="cred-issued">Credential issued by TTII</Label>
-              <select id="cred-issued" required className={selectClass} disabled={!credEditable} value={cred.issued} onChange={(e) => setCred((c) => ({ ...c, issued: e.target.value === 'Yes' ? 'Yes' : 'No' }))}>
-                <option value="No">No</option>
-                <option value="Yes">Yes</option>
-              </select>
-            </div>
+          <p className="text-xs text-muted-foreground">TTII credentials follow each learner&rsquo;s certificate combination. These two settings are optional overrides for this offering.</p>
+          <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1">
               <Label htmlFor="cred-mode">Default delivery mode</Label>
               <select id="cred-mode" className={selectClass} disabled={!credEditable} value={cred.mode} onChange={(e) => setCred((c) => ({ ...c, mode: e.target.value }))}>
@@ -657,7 +652,7 @@ export default function AddOfferingPage({ api, session, onNavigate }: AdminPageP
             <div className="space-y-1">
               <Label htmlFor="cred-level">Level</Label>
               <select id="cred-level" className={selectClass} disabled={!credEditable} value={cred.level} onChange={(e) => setCred((c) => ({ ...c, level: e.target.value }))}>
-                <option value="">Not set</option>
+                <option value="">Auto (from course)</option>
                 {LEVELS.map((l) => <option key={l} value={l}>{l}</option>)}
               </select>
             </div>

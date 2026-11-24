@@ -2,19 +2,24 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 
 import { completionKind, isMaterialKind } from '../content/lesson-file-kind.js';
 import { ExamResultsService, type CourseExamSheet } from './exam-results-service.js';
+import { loadTtiiScope } from './credential-scope.js';
 import type { ExamCell, RawLearnerFacts } from './credential-eligibility-model.js';
 
 // Credential Manager — THE LMS data adapter. Every "where does this fact come
 // from" decision lives in this one file (brief → Real-data decisions), so a
 // change of mind is a change here. All reads are batched per request.
 //
-//  scope        offerings with credential_offering_settings.issued_by_ttii = 1
+//  scope        the learner's choice: the application's certificate_combination_id includes the TTII
+//               partner (credential-scope.ts). No per-offering switch; partner certificates are issued
+//               outside the LMS
 //  candidate    one per enrol row (enrol.id; enrolmentNo = enrol.enrollment_id) of a
-//               role-2, non-deleted learner whose application (student_id, users.application_id,
-//               or an enrolled email-only Add-Enrolment application — the loadCoursePricing rank)
-//               for the enrol's course carries an in-scope offering_id
-//  batchStart   the offering's start_date; completionDate = offering end_date, else the course's
-//               latest exam sitting date; examSession = YYYY-MM of the learner's last scored sitting
+//               role-2, non-deleted learner in a TTII course whose application (student_id,
+//               users.application_id, or an enrolled email-only Add-Enrolment application — the
+//               loadCoursePricing rank) for the enrol's course has a TTII combination. The offering
+//               is OPTIONAL (offeringId null when the application has none)
+//  batchStart   the offering's start_date, else the enrol/application created date; completionDate =
+//               offering end_date, else the course's latest exam sitting date; examSession = YYYY-MM
+//               of the learner's last scored sitting
 //  Exams %      published sittings (computeExamResults via ExamResultsService.sheetsForCourses)
 //  Assignments  evaluated marks / max marks of the assignments of the learner's cohorts in the course
 //  Attendance   mean percent_attended over the synced Teams sessions of the learner's cohorts
@@ -31,7 +36,7 @@ export interface LmsCandidate {
   enrolmentNo: string;
   learnerName: string;
   email: string;
-  offeringId: number;
+  offeringId: number | null;
   offeringTitle: string;
   courseId: number;
   courseTitle: string;
@@ -81,13 +86,8 @@ const ymd = (v: Date | null | undefined): string => (v instanceof Date && !Numbe
 const STUDENT_ROLE = 2;
 const SECTION_KEYS = ['basic', 'qualification', 'documents'];
 
-export async function scopedOfferingIds(prisma: PrismaClient): Promise<number[]> {
-  const rows = await prisma.credential_offering_settings.findMany({ where: { issued_by_ttii: true }, select: { offering_id: true } });
-  return rows.map((r) => r.offering_id);
-}
-
 interface AppRow {
-  id: number; student_id: number | null; course_id: number | null; offering_id: number | null;
+  id: number; student_id: number | null; course_id: number | null; offering_id: number | null; certificate_combination_id: number | null; created_at: Date | null;
   user_email: string | null; admin_approved_at: Date | null; verification: string | null;
   father_name?: string | null; mother_name?: string | null; guardian_name?: string | null;
 }
@@ -105,14 +105,15 @@ export async function loadCandidates(
   filter: CandidateFilter = {},
   examService: Pick<ExamResultsService, 'sheetsForCourses'> = new ExamResultsService(prisma),
 ): Promise<LmsCandidate[]> {
-  let scope = await scopedOfferingIds(prisma);
-  if (filter.offeringIds) scope = scope.filter((id) => filter.offeringIds?.includes(id));
-  if (scope.length === 0) return [];
+  const ttii = await loadTtiiScope(prisma);
+  if (ttii.courseIds.size === 0) return [];
 
+  // Every application of a TTII course (any combination): the best-ranked one decides, so a learner's
+  // non-TTII application can never be shadowed by an older TTII one.
   const apps: AppRow[] = await prisma.applications.findMany({
-    where: { deleted_at: null, offering_id: { in: scope }, course_id: { not: null } },
+    where: { deleted_at: null, course_id: { in: [...ttii.courseIds] } },
     select: {
-      id: true, student_id: true, course_id: true, offering_id: true, user_email: true, admin_approved_at: true, verification: true, stage: true, is_converted: true,
+      id: true, student_id: true, course_id: true, offering_id: true, certificate_combination_id: true, created_at: true, user_email: true, admin_approved_at: true, verification: true, stage: true, is_converted: true,
       father_name: true, mother_name: true, guardian_name: true,
     },
   });
@@ -133,7 +134,7 @@ export async function loadCandidates(
   const userById = new Map(users.map((u) => [u.id, u]));
   const enrols = await prisma.enrol.findMany({
     where: { deleted_at: null, user_id: { in: users.map((u) => u.id) }, course_id: { not: null }, ...(filter.enrolIds ? { id: { in: filter.enrolIds } } : {}) },
-    select: { id: true, user_id: true, course_id: true, enrollment_id: true },
+    select: { id: true, user_id: true, course_id: true, enrollment_id: true, created_at: true },
     orderBy: { id: 'asc' },
   });
 
@@ -151,17 +152,19 @@ export async function loadCandidates(
     const best = apps
       .filter((a) => a.course_id === e.course_id && rank(a, u) < 9)
       .sort((a, b) => rank(a, u) - rank(b, u) || b.id - a.id)[0];
-    if (best?.offering_id) picked.push({ enrol: e, app: best });
+    if (!best || best.certificate_combination_id === null || !ttii.combinationIds.has(best.certificate_combination_id)) continue;
+    if (filter.offeringIds && !(best.offering_id !== null && filter.offeringIds.includes(best.offering_id))) continue;
+    picked.push({ enrol: e, app: best });
   }
   if (picked.length === 0) return [];
 
   const courseIds = [...new Set(picked.map((p) => p.enrol.course_id as number))];
   const userIds = [...new Set(picked.map((p) => p.enrol.user_id as number))];
-  const offeringIds = [...new Set(picked.map((p) => p.app.offering_id as number))];
+  const offeringIds = [...new Set(picked.map((p) => p.app.offering_id).filter((v): v is number => v !== null))];
   const centreIds = [...new Set(users.map((u) => u.added_under_centre).filter((v): v is number => !!v))];
 
   const [offerings, courses, centres, sheets] = await Promise.all([
-    prisma.offerings.findMany({ where: { id: { in: offeringIds } }, select: { id: true, title: true, offering_code: true, start_date: true, end_date: true } }),
+    offeringIds.length > 0 ? prisma.offerings.findMany({ where: { id: { in: offeringIds } }, select: { id: true, title: true, offering_code: true, start_date: true, end_date: true } }) : Promise.resolve([]),
     prisma.course.findMany({ where: { id: { in: courseIds } }, select: { id: true, title: true, structure_type: true } }),
     centreIds.length > 0 ? prisma.centres.findMany({ where: { id: { in: centreIds } }, select: { id: true, centre_name: true, centre_id: true } }) : Promise.resolve([]),
     examService.sheetsForCourses(courseIds),
@@ -181,14 +184,14 @@ export async function loadCandidates(
 
   return picked.flatMap(({ enrol, app }): LmsCandidate[] => {
     const user = userById.get(enrol.user_id as number);
-    const offering = offeringById.get(app.offering_id as number);
+    const offering = app.offering_id === null ? undefined : offeringById.get(app.offering_id);
     const courseId = enrol.course_id as number;
     const course = courseById.get(courseId);
-    if (!user || !offering) return [];
+    if (!user) return [];
     const key = `${user.id}:${courseId}`;
     const courseSheets = sheets.filter((s) => s.courseIds.includes(courseId));
     const { cells, included, published, lastDate, lastSat } = examFacts(courseSheets, user.id);
-    const completionDate = ymd(offering.end_date) || courseSheets.flatMap((s) => s.sittings.map((t) => t.date)).filter(Boolean).sort().at(-1) || '';
+    const completionDate = ymd(offering?.end_date) || courseSheets.flatMap((s) => s.sittings.map((t) => t.date)).filter(Boolean).sort().at(-1) || '';
     const payment = fees.get(key);
     return [{
       enrolId: enrol.id,
@@ -196,12 +199,12 @@ export async function loadCandidates(
       enrolmentNo: (enrol.enrollment_id ?? '').trim() || `ENR-${enrol.id}`,
       learnerName: (user.name ?? '').trim(),
       email: ((user.user_email ?? '').trim() || (user.email ?? '').trim()),
-      offeringId: offering.id,
-      offeringTitle: (offering.title ?? offering.offering_code ?? '').trim() || `Offering ${offering.id}`,
+      offeringId: offering?.id ?? null,
+      offeringTitle: offering ? (offering.title ?? offering.offering_code ?? '').trim() || `Offering ${offering.id}` : '',
       courseId,
       courseTitle: (course?.title ?? '').trim(),
       lessonWise: course?.structure_type === 2,
-      batchStart: ymd(offering.start_date),
+      batchStart: ymd(offering?.start_date) || ymd(app.created_at) || ymd(enrol.created_at),
       completionDate,
       examSession: lastSat ? lastSat.slice(0, 7) : lastDate ? lastDate.slice(0, 7) : '',
       centreId: user.added_under_centre ?? null,
@@ -210,7 +213,7 @@ export async function loadCandidates(
         parentName: clean(app.father_name) || clean(app.mother_name) || clean(app.guardian_name),
         dateOfBirth: birthDates.app.get(app.id) ?? birthDates.user.get(user.id) ?? '',
         centreCode: user.added_under_centre ? centreCodeById.get(user.added_under_centre) ?? '' : '',
-        academicSession: academicSessionLabel(offering.start_date, offering.end_date),
+        academicSession: academicSessionLabel(offering?.start_date, offering?.end_date),
       },
       facts: {
         examCells: cells,

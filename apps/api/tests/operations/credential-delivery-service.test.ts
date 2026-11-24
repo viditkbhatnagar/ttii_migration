@@ -4,7 +4,7 @@ import type { StorageProvider } from '../../src/integrations/contracts.js';
 import { CredentialDeliveryService } from '../../src/operations/credential-delivery-service.js';
 import { notifyCredential } from '../../src/operations/credential-notifications.js';
 import { CredentialScansService } from '../../src/operations/credential-scans-service.js';
-import { makeFakeDb } from './credential-fake-db.js';
+import { makeFakeDb, seedTtiiCourses } from './credential-fake-db.js';
 
 const NOW = new Date('2026-11-14T10:00:00Z');
 const PROOF = 'credentials/delivery-proof/aa-proof.pdf';
@@ -17,6 +17,7 @@ function setup() {
     uploadObject: (i: { key: string }) => { uploads.push(i.key); return Promise.resolve({ key: i.key, provider: 'fake', location: i.key }); },
     createSignedDownloadUrl: (i: { key: string }) => Promise.resolve(`https://signed.example/${i.key}`),
   } as unknown as StorageProvider;
+  seedTtiiCourses(db, [7]);
   db.credential_offering_settings.seed({ offering_id: 1, issued_by_ttii: true, default_delivery_mode: 'via_centre' });
   db.credential_config.seed({ id: 1, category: 'courier', name: 'BlueDart', is_active: true, deleted_at: null, data: JSON.stringify({ trackingUrlPattern: 'https://track.example/{AWB}' }) });
   db.credential_config.seed({ id: 2, category: 'courier', name: 'Retired', is_active: false, deleted_at: null, data: '{}' });
@@ -26,7 +27,7 @@ function setup() {
   db.users.seed({ id: 600, role_id: 7, centre_id: '6', name: 'Pune login', deleted_at: null });
   db.users.seed({ id: 2, role_id: 2, centre_id: '5', name: 'A learner', deleted_at: null });
   const doc = (id: number, user: number, centre: number, status = 'valid') => db.credential_documents.seed({
-    id, enrol_id: id + 10, user_id: user, offering_id: 1, course_id: null, centre_id: centre, doc_type: 'certificate', version: 1,
+    id, enrol_id: id + 10, user_id: user, offering_id: 1, course_id: 7, centre_id: centre, doc_type: 'certificate', version: 1,
     document_no: `TTII/CERT/2026/00000${id}`, verification_id: `TTII-V${id}`, status, issue_date: new Date('2026-11-01T00:00:00Z'),
     printed_name: `Learner ${id}`, snapshot: '{}', storage_key: `credentials/certificate/d${id}.pdf`, created_at: NOW,
   });

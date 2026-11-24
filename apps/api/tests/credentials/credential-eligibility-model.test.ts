@@ -13,7 +13,7 @@ const selfPaced: RuleData = {
   ruleType: 'Self-paced auto-issue', reattempt: 'Latest', autoIssue: false,
   components: [comp({}), comp({ componentType: 'Fees cleared' }), comp({ componentType: 'Admission documents verified' })],
 };
-const rule: RuleRow = { id: 1, offeringId: 10, version: 1, effectiveFrom: '2026-01-01', active: true, name: 'r', data: selfPaced };
+const rule: RuleRow = { id: 1, courseId: 10, version: 1, effectiveFrom: '2026-01-01', active: true, name: 'r', data: selfPaced };
 const base: EligibilityInput = {
   issued: false, activeHolds: 0, hasOverride: false, completionDate: '2026-11-01',
   values: { 'Course progress': 100, 'Fees cleared': true, 'Admission documents verified': true },
@@ -63,7 +63,7 @@ describe('rule binding', () => {
   const v2: RuleRow = { ...rule, id: 2, version: 2, effectiveFrom: '2026-06-01' };
   test('a batch starting before version 2 keeps version 1', () => expect(bindBatchRule([rule, v2], 10, '2026-03-01')?.id).toBe(1));
   test('a later batch takes the latest effective version', () => expect(bindBatchRule([rule, v2], 10, '2026-07-01')?.id).toBe(2));
-  test('inactive rules and other offerings are ignored', () => {
+  test('inactive rules and other courses are ignored', () => {
     expect(bindBatchRule([{ ...rule, active: false }], 10, '2026-03-01')).toBeUndefined();
     expect(bindBatchRule([rule], 11, '2026-03-01')).toBeUndefined();
   });

@@ -7,13 +7,13 @@ import {
 // LMS adapter (credential-lms-adapter.ts) supplies the facts, the service binds
 // the rule and calls evaluateEligibility.
 
-/** TTII 10-point scale, used when no grading scheme is linked to the offering. */
+/** TTII 10-point scale, used when no grading scheme is linked to the course. */
 export const DEFAULT_GRADING: GradingData = {
   scaleMax: 10,
   passMinimum: 40,
   passRule: 'overall',
   cgpaMethod: 'credit_weighted',
-  offeringIds: [],
+  courseIds: [],
   bands: [
     { min: 90, max: 100, grade: 'O', points: 10 },
     { min: 80, max: 89.99, grade: 'A+', points: 9 },
@@ -29,7 +29,8 @@ export const DEFAULT_GRADING_NAME = 'TTII 10-point scale';
 // ── Rule binding ─────────────────────────────────────────────────────────────
 export interface RuleRow {
   id: number;
-  offeringId: number | null;
+  /** The course the rule is bound to (data.courseId, or a legacy offering row's course). */
+  courseId: number | null;
   version: number;
   /** YYYY-MM-DD */
   effectiveFrom: string;
@@ -38,10 +39,10 @@ export interface RuleRow {
   data: RuleData;
 }
 
-/** Latest active rule of the offering with effective_from <= batch start, by version (spec §3). */
-export function bindBatchRule(rules: readonly RuleRow[], offeringId: number, batchStart: string): RuleRow | undefined {
+/** Latest active rule of the course with effective_from <= batch start, by version (spec §3). */
+export function bindBatchRule(rules: readonly RuleRow[], courseId: number, batchStart: string): RuleRow | undefined {
   return rules
-    .filter((r) => r.offeringId === offeringId && r.active && r.effectiveFrom !== '' && r.effectiveFrom <= batchStart)
+    .filter((r) => r.courseId === courseId && r.active && r.effectiveFrom !== '' && r.effectiveFrom <= batchStart)
     .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom) || b.version - a.version)[0];
 }
 
@@ -303,7 +304,7 @@ export const ISSUE_ERRORS = {
   duplicate: 'Each learner can be selected once.',
   types: 'Choose at least one document type to issue.',
   type: 'Only Certificate, Marksheet and Provisional Certificate can be issued.',
-  scope: 'Credentials for this offering are not issued by TTII.',
+  scope: 'TTII credentials are issued only when the learner\u2019s certificate combination includes TTII.',
   notReady: 'Every learner must be Ready and free of holds.',
 } as const;
 

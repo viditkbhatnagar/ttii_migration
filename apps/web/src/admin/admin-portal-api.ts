@@ -4130,13 +4130,13 @@ export class AdminPortalApi {
     return { status: Number(payload.status), message: String(payload.message ?? '') };
   }
 
-  /** { ready, message, rows: [{ offeringId, issuedByTtii, defaultDeliveryMode, level }] } */
+  /** { ready, message, rows: [{ offeringId, defaultDeliveryMode, level }] } */
   async listCredentialOfferingSettings(authToken: string): Promise<Record<string, unknown>> {
     const payload = await this.get<LegacyEnvelope<unknown>>('/admin/credentials/offering-settings', authToken);
     return asRecord(payload.data) ?? {};
   }
 
-  async saveCredentialOfferingSettings(authToken: string, body: { offering_id: number; issued_by_ttii: boolean; default_delivery_mode: string; level: string }): Promise<{ status: number; message: string }> {
+  async saveCredentialOfferingSettings(authToken: string, body: { offering_id: number; default_delivery_mode: string; level: string }): Promise<{ status: number; message: string }> {
     const payload = await this.post<LegacyEnvelope<unknown> & { status?: number }>('/admin/credentials/offering-settings/save', authToken, body);
     return { status: Number(payload.status), message: String(payload.message ?? '') };
   }

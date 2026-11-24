@@ -37,7 +37,7 @@ export type ItemStatus = typeof ITEM_STATUSES[number];
 
 export type ConfigCategory = 'rule' | 'template' | 'signatory' | 'grading' | 'hold_reason' | 'courier' | 'delivery';
 
-// ── Completion rules (category 'rule'; credential_config.offering_id = the TTII offering) ──
+// ── Completion rules (category 'rule'; bound to a TTII COURSE via data.courseId; a legacy row keeps offering_id) ──
 export const COMPONENT_TYPES = [
   'Assignments', 'Exams', 'Internal assessment', 'Attendance', 'Course progress',
   'Fees cleared', 'Admission documents verified', 'Feedback submitted', 'Result published', 'Project/practicum approved',
@@ -67,19 +67,22 @@ export interface RuleComponent {
   practical: number;
 }
 export interface RuleData {
+  /** The TTII course this rule applies to (every offering/batch of it). */
+  courseId?: number | null;
   ruleType: RulePreset;
   reattempt: 'Best' | 'Latest';
   autoIssue: boolean;
   components: RuleComponent[];
 }
 
-// ── Templates (category 'template'; offering_id = course-bound, else by level) ──
+// ── Templates (category 'template'; data.courseId = course-bound, else by level) ──
 export const PRINT_FIELDS = [
   'Learner name', 'Enrolment no.', 'Programme title', 'Level', 'Duration', 'Credits', 'CGPA', 'Grade',
   'Exam month/year', 'Document no.', 'Issue date', 'Photo', 'QR', 'Signatories',
 ] as const;
 export const LEVELS = ['Certificate', 'Diploma', 'PG Diploma', 'Degree'] as const;
 export interface TemplateData {
+  courseId?: number | null;
   docType: DocType;
   level: string | null;
   fields: string[];
@@ -105,7 +108,9 @@ export interface GradingData {
   passMinimum: number;
   passRule: 'every_mandatory_subject' | 'overall' | 'theory_practical_separately';
   cgpaMethod: 'credit_weighted' | 'simple_average';
-  offeringIds: number[];
+  /** Courses this scheme applies to. Legacy rows hold offeringIds, mapped to courses when read. */
+  courseIds: number[];
+  offeringIds?: number[];
   bands: GradeBand[];
 }
 

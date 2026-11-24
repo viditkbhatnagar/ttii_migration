@@ -19,8 +19,8 @@ import { SettingEditorDialog } from './settings/SettingEditorDialog.js';
 import { EMPTY_MESSAGE, RowActions, RowCells, SEARCH_PLACEHOLDER, TableHeaders, searchText } from './settings/SettingsTable.js';
 import { TemplatePreview } from './settings/TemplatePreview.js';
 import {
-  DOC_TYPES, PASS_RULES, SETTING_TABS, toConfigRows, toOfferingOptions, toSeriesRows,
-  type ConfigRow, type OfferingOption, type SeriesRow, type SettingTab,
+  DOC_TYPES, PASS_RULES, SETTING_TABS, toConfigRows, toCourseOptions, toSeriesRows,
+  type ConfigRow, type CourseOption, type SeriesRow, type SettingTab,
 } from './settings/settings-model.js';
 import { useCredentialPermissions } from './use-credential-permissions.js';
 
@@ -49,10 +49,10 @@ function SettingsBody({ api, session }: AdminPageProps) {
 
   const lookups = useAdminPageData(async () => {
     const [options, signatories] = await Promise.all([api.loadCredentialSettingsOptions(token), api.listCredentialSettings(token, 'signatory')]);
-    return { offerings: toOfferingOptions(options.offerings), signatories: toConfigRows(signatories.rows).filter((s) => s.active), notice: asString(options.message) };
+    return { courses: toCourseOptions(options.courses), signatories: toConfigRows(signatories.rows).filter((s) => s.active), notice: asString(options.message) };
   }, []);
   const list = useAdminPageData(() => api.listCredentialSettings(token, tab), [tab]);
-  const offerings: OfferingOption[] = useMemo(() => lookups.data?.offerings ?? [], [lookups.data]);
+  const courses: CourseOption[] = useMemo(() => lookups.data?.courses ?? [], [lookups.data]);
   const signatories = useMemo(() => lookups.data?.signatories ?? [], [lookups.data]);
 
   useEffect(() => { setSearch(''); setStatusFilter('all'); setFilter(''); }, [tab]);
@@ -67,9 +67,9 @@ function SettingsBody({ api, session }: AdminPageProps) {
     return { all: cfg.length, active: cfg.filter((r) => r.active).length, inactive: cfg.filter((r) => !r.active).length };
   }, [rows, tab]);
 
-  const filterOptions = tab === 'rule' ? offerings.map((o) => ({ value: String(o.id), label: o.title }))
+  const filterOptions = tab === 'rule' ? courses.map((o) => ({ value: String(o.id), label: o.title }))
     : tab === 'template' ? [...DOC_TYPES] : tab === 'grading' ? [...PASS_RULES] : [];
-  const filterLabel = tab === 'rule' ? 'Course offering' : tab === 'template' ? 'Document type' : 'Pass rule';
+  const filterLabel = tab === 'rule' ? 'Course' : tab === 'template' ? 'Document type' : 'Pass rule';
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -81,13 +81,13 @@ function SettingsBody({ api, session }: AdminPageProps) {
       }
       if (filter) {
         const c = r as ConfigRow;
-        if (tab === 'rule' && String(c.offeringId) !== filter) return false;
+        if (tab === 'rule' && String(c.courseId) !== filter) return false;
         if (tab === 'template' && c.data.docType !== filter) return false;
         if (tab === 'grading' && c.data.passRule !== filter) return false;
       }
-      return q === '' || searchText(tab, r, offerings).toLowerCase().includes(q);
+      return q === '' || searchText(tab, r, courses).toLowerCase().includes(q);
     });
-  }, [rows, tab, search, statusFilter, filter, offerings]);
+  }, [rows, tab, search, statusFilter, filter, courses]);
 
   const remove = async (row: Row) => {
     if (!(await confirm({ title: 'Delete this setting?', description: 'The change is recorded in the audit history.', confirmText: 'Delete', variant: 'destructive' }))) return;
@@ -102,7 +102,7 @@ function SettingsBody({ api, session }: AdminPageProps) {
 
   const meta = SETTING_TABS.find((t) => t.id === tab) as (typeof SETTING_TABS)[number];
   const previewTemplate = previewing && {
-    docType: (asString(previewing.data.docType) || 'certificate'), level: asString(previewing.data.level), offeringId: previewing.offeringId,
+    docType: (asString(previewing.data.docType) || 'certificate'), level: asString(previewing.data.level), courseId: previewing.courseId,
     fields: (Array.isArray(previewing.data.fields) ? previewing.data.fields : []).map(String),
     signatoryIds: (Array.isArray(previewing.data.signatoryIds) ? previewing.data.signatoryIds : []).map(Number),
     backContent: asString(previewing.data.backContent), backgroundKey: asString(previewing.data.backgroundKey),
@@ -163,7 +163,7 @@ function SettingsBody({ api, session }: AdminPageProps) {
               <TableBody>
                 {shown.map((r) => (
                   <TableRow key={r.id} className="hover:bg-muted/30">
-                    <RowCells tab={tab} row={r} offerings={offerings} onViewImage={(key) => { void openPrivateImage(api, token, key); }} />
+                    <RowCells tab={tab} row={r} courses={courses} onViewImage={(key) => { void openPrivateImage(api, token, key); }} />
                     <RowActions tab={tab} row={r} onPreview={() => setPreviewing(r as ConfigRow)} onEdit={() => setEditing({ row: r })} onDelete={() => { void remove(r); }} />
                   </TableRow>
                 ))}
@@ -176,12 +176,12 @@ function SettingsBody({ api, session }: AdminPageProps) {
       {editing ? (
         <SettingEditorDialog
           key={editing.row ? `${tab}-${editing.row.id}` : `${tab}-new`}
-          tab={tab} row={editing.row} offerings={offerings} signatories={signatories} api={api} token={token}
+          tab={tab} row={editing.row} courses={courses} signatories={signatories} api={api} token={token}
           onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); list.reload(); lookups.reload(); }}
         />
       ) : null}
-      {previewTemplate ? <TemplatePreview template={previewTemplate} offerings={offerings} signatories={signatories} api={api} token={token} onClose={() => setPreviewing(null)} /> : null}
+      {previewTemplate ? <TemplatePreview template={previewTemplate} courses={courses} signatories={signatories} api={api} token={token} onClose={() => setPreviewing(null)} /> : null}
     </div>
   );
 }

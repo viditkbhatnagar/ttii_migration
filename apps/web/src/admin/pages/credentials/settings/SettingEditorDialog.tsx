@@ -14,13 +14,13 @@ import { TemplateEditorFields } from './TemplateEditorFields.js';
 import { TemplatePreview } from './TemplatePreview.js';
 import {
   DOC_TYPES, SETTING_TABS, buildPayload, formFromRow, emptyForm, numberExample, savesNewVersion,
-  type ConfigRow, type OfferingOption, type SeriesRow, type SettingForm, type SettingTab,
+  type ConfigRow, type CourseOption, type SeriesRow, type SettingForm, type SettingTab,
 } from './settings-model.js';
 
 const WIDTH = 'min(880px, calc(100vw - 2rem))';
 
-export function SettingEditorDialog({ tab, row, offerings, signatories, api, token, onClose, onSaved }: {
-  tab: SettingTab; row: ConfigRow | SeriesRow | null; offerings: OfferingOption[]; signatories: ConfigRow[];
+export function SettingEditorDialog({ tab, row, courses, signatories, api, token, onClose, onSaved }: {
+  tab: SettingTab; row: ConfigRow | SeriesRow | null; courses: CourseOption[]; signatories: ConfigRow[];
   api: AdminPortalApi; token: string; onClose: () => void; onSaved: () => void;
 }) {
   const [form, setForm] = useState<SettingForm>(() => (row ? formFromRow(tab, row) : emptyForm()));
@@ -58,11 +58,11 @@ export function SettingEditorDialog({ tab, row, offerings, signatories, api, tok
 
             {tab === 'rule' ? (
               <>
-                <RuleEditorFields form={form} onChange={patch} offerings={offerings} isNewVersion={newVersion} />
+                <RuleEditorFields form={form} onChange={patch} courses={courses} isNewVersion={newVersion} />
                 <ToggleField label="Active" checked={form.active} onChange={(v) => patch({ active: v })} />
               </>
             ) : null}
-            {tab === 'template' ? <TemplateEditorFields form={form} onChange={patch} offerings={offerings} signatories={signatories} api={api} token={token} /> : null}
+            {tab === 'template' ? <TemplateEditorFields form={form} onChange={patch} courses={courses} signatories={signatories} api={api} token={token} /> : null}
             {tab === 'number_series' ? (
               <div className="grid gap-4 @xl:grid-cols-2">
                 <Field label="Document type" htmlFor="ns-doc">
@@ -88,7 +88,7 @@ export function SettingEditorDialog({ tab, row, offerings, signatories, api, tok
                 <ImageField label="Signature image" kind="signature" value={form.signatureKey} onChange={(k) => patch({ signatureKey: k })} api={api} token={token} />
               </>
             ) : null}
-            {tab === 'grading' ? <GradingEditorFields form={form} onChange={patch} offerings={offerings} /> : null}
+            {tab === 'grading' ? <GradingEditorFields form={form} onChange={patch} courses={courses} /> : null}
             {tab === 'courier' ? (
               <Field label="Tracking URL pattern (with {AWB})" htmlFor="courier-url" hint="Must be https and contain {AWB}, e.g. https://courier.example.com/track?awb={AWB}">
                 <Input id="courier-url" value={form.trackingUrlPattern} maxLength={500} onChange={(e) => patch({ trackingUrlPattern: e.target.value })} />
@@ -102,11 +102,11 @@ export function SettingEditorDialog({ tab, row, offerings, signatories, api, tok
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {previewing ? <TemplatePreview template={previewFromForm(form)} offerings={offerings} signatories={signatories} api={api} token={token} onClose={() => setPreviewing(false)} /> : null}
+      {previewing ? <TemplatePreview template={previewFromForm(form)} courses={courses} signatories={signatories} api={api} token={token} onClose={() => setPreviewing(false)} /> : null}
     </>
   );
 }
 
 function previewFromForm(f: SettingForm) {
-  return { docType: f.docType, level: f.level, offeringId: f.offeringId ? Number(f.offeringId) : null, fields: f.fields, signatoryIds: f.signatoryIds, backContent: f.backContent, backgroundKey: f.backgroundKey };
+  return { docType: f.docType, level: f.level, courseId: f.courseId ? Number(f.courseId) : null, fields: f.fields, signatoryIds: f.signatoryIds, backContent: f.backContent, backgroundKey: f.backgroundKey };
 }

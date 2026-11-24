@@ -11,9 +11,10 @@ import {
 } from './credential-delivery-model.js';
 import {
   buildBatchRows, buildItemRows, centreNames, courseTitles, enrolmentNumbers, loadBatchEvents, loadCouriers,
-  loadDeliverySettings, loadItemContext, loadScopeOfferingIds, userNames,
+  loadDeliverySettings, loadItemContext, loadScopeCourseIds, userNames,
   type Db, type DeliveryBatchRow, type DeliveryItemRow,
 } from './credential-delivery-reads.js';
+import { isDocumentCourseInScope } from './credential-scope.js';
 import { notifyCredential, notifyCredentialAdmins, CredentialNoticeFeed, type NoticeRow } from './credential-notifications.js';
 import { renderPackingListPdf } from './credential-packing-list-pdf.js';
 import { NOT_SET_UP_MESSAGE, isMissingTable, type ItemStatus } from './credential-types.js';
@@ -122,11 +123,11 @@ export class CredentialDeliveryService {
     const items = await this.prisma.credential_delivery_items.findMany({
       where: { batch_id: { in: batches.map((b) => b.id) } }, select: { batch_id: true, document_id: true },
     });
-    const scope = await loadScopeOfferingIds(this.prisma);
+    const scope = await loadScopeCourseIds(this.prisma);
     const docs = await this.prisma.credential_documents.findMany({
-      where: { id: { in: [...new Set(items.map((i) => i.document_id))] } }, select: { id: true, offering_id: true },
+      where: { id: { in: [...new Set(items.map((i) => i.document_id))] } }, select: { id: true, course_id: true },
     });
-    const inScope = new Set(docs.filter((d) => d.offering_id !== null && scope.has(d.offering_id)).map((d) => d.id));
+    const inScope = new Set(docs.filter((d) => isDocumentCourseInScope(d.course_id, scope)).map((d) => d.id));
     const visible = new Set(items.filter((i) => inScope.has(i.document_id)).map((i) => i.batch_id));
     return batches.filter((b) => visible.has(b.id));
   }
@@ -500,9 +501,9 @@ export class CredentialDeliveryService {
     const centreId = await this.callerCentre(userId);
     if (!centreId) return fail('Your centre could not be found.');
     try {
-      const scope = await loadScopeOfferingIds(this.prisma);
+      const scope = await loadScopeCourseIds(this.prisma);
       const docs = (await this.prisma.credential_documents.findMany({ where: { centre_id: centreId }, orderBy: { id: 'desc' } }))
-        .filter((d) => d.offering_id !== null && scope.has(d.offering_id) && d.status !== 'superseded');
+        .filter((d) => isDocumentCourseInScope(d.course_id, scope) && d.status !== 'superseded');
       const docIds = docs.map((d) => d.id);
       const items = docIds.length ? await this.prisma.credential_delivery_items.findMany({ where: { document_id: { in: docIds } }, orderBy: { id: 'desc' } }) : [];
       const batchIds = [...new Set(items.map((i) => i.batch_id).filter((v): v is number => v !== null))];

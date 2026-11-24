@@ -5,23 +5,23 @@ import { TableCell, TableHead, TableRow } from '@/components/ui/table';
 import { asString } from '../../../shared/utils/admin-data-utils.js';
 import { Pill } from '../../../shared/components/ui-kit.js';
 import {
-  cgpaLabel, dmyOf, docTypeLabel, passRuleLabel, type ConfigRow, type OfferingOption, type SeriesRow, type SettingTab,
+  cgpaLabel, dmyOf, docTypeLabel, passRuleLabel, type ConfigRow, type CourseOption, type SeriesRow, type SettingTab,
 } from './settings-model.js';
 
 // Column sets per tab (spec §1.7) and row cells. Rows for Number Series are SeriesRow, all others ConfigRow.
 
 export const COLUMNS: Record<SettingTab, string[]> = {
-  rule: ['Course offering', 'Rule type', 'Version', 'Effective from', 'Auto-issue', 'Status'],
+  rule: ['Course', 'Rule type', 'Version', 'Effective from', 'Auto-issue', 'Status'],
   template: ['Template', 'Document type', 'Applies to', 'Version', 'Effective from', 'Front background', 'Status'],
   number_series: ['Document type', 'Prefix', 'Year', 'Padding', 'Next number', 'Reset yearly', 'Example'],
   signatory: ['Name', 'Designation', 'Signature image', 'Valid from', 'Valid to', 'Status'],
-  grading: ['Scheme', 'Scale maximum', 'Pass minimum (%)', 'Pass rule', 'CGPA method', 'Linked offerings', 'Status'],
+  grading: ['Scheme', 'Scale maximum', 'Pass minimum (%)', 'Pass rule', 'CGPA method', 'Linked courses', 'Status'],
   hold_reason: ['Reason', 'Status'],
   courier: ['Courier partner', 'Tracking URL pattern', 'Status'],
 };
 
 export const EMPTY_MESSAGE: Record<SettingTab, string> = {
-  rule: 'No completion rules for TTII-issued offerings.', template: 'No templates yet.', number_series: 'No number series yet.',
+  rule: 'No completion rules yet. Add one per TTII course.', template: 'No templates yet.', number_series: 'No number series yet.',
   signatory: 'No signatories yet.', grading: 'No grading schemes yet.', hold_reason: 'No hold reasons yet.', courier: 'No courier partners yet.',
 };
 
@@ -41,17 +41,17 @@ export function TableHeaders({ tab }: { tab: SettingTab }) {
   );
 }
 
-const offeringTitle = (offerings: OfferingOption[], id: number | null): string => (id === null ? '' : offerings.find((o) => o.id === id)?.title ?? `Offering ${id}`);
+const courseTitle = (courses: CourseOption[], id: number | null): string => (id === null ? '' : courses.find((o) => o.id === id)?.title ?? `Course ${id}`);
 
 /** The text a row is searched by. */
-export function searchText(tab: SettingTab, row: ConfigRow | SeriesRow, offerings: OfferingOption[]): string {
+export function searchText(tab: SettingTab, row: ConfigRow | SeriesRow, courses: CourseOption[]): string {
   if (tab === 'number_series') { const r = row as SeriesRow; return `${r.docType} ${docTypeLabel(r.docType)} ${r.prefix} ${r.year} ${r.example}`; }
   const r = row as ConfigRow;
-  return `${r.name} ${offeringTitle(offerings, r.offeringId)} ${asString(r.data.ruleType)} ${asString(r.data.designation)} ${asString(r.data.docType)} ${asString(r.data.level)}`;
+  return `${r.name} ${courseTitle(courses, r.courseId)} ${asString(r.data.ruleType)} ${asString(r.data.designation)} ${asString(r.data.docType)} ${asString(r.data.level)}`;
 }
 
-export function RowCells({ tab, row, offerings, onViewImage }: {
-  tab: SettingTab; row: ConfigRow | SeriesRow; offerings: OfferingOption[]; onViewImage: (key: string) => void;
+export function RowCells({ tab, row, courses, onViewImage }: {
+  tab: SettingTab; row: ConfigRow | SeriesRow; courses: CourseOption[]; onViewImage: (key: string) => void;
 }) {
   const fileLink = (key: unknown, label: string) => (typeof key === 'string' && key
     ? <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => onViewImage(key)}>{label}</Button>
@@ -76,7 +76,7 @@ export function RowCells({ tab, row, offerings, onViewImage }: {
   switch (tab) {
     case 'rule': return (
       <>
-        <TableCell className="max-w-xs text-sm font-medium">{offeringTitle(offerings, r.offeringId) || '—'}</TableCell>
+        <TableCell className="max-w-xs text-sm font-medium">{courseTitle(courses, r.courseId) || '—'}</TableCell>
         <TableCell className="text-sm">{asString(d.ruleType)}</TableCell>
         <TableCell className="text-sm tabular-nums">v{r.version}</TableCell>
         <TableCell className="whitespace-nowrap text-sm">{dmyOf(r.effectiveFrom)}</TableCell>
@@ -88,7 +88,7 @@ export function RowCells({ tab, row, offerings, onViewImage }: {
       <>
         <TableCell className="text-sm font-medium">{r.name}</TableCell>
         <TableCell className="text-sm">{docTypeLabel(asString(d.docType))}</TableCell>
-        <TableCell className="max-w-xs text-sm">{r.offeringId === null ? `Level: ${asString(d.level)}` : offeringTitle(offerings, r.offeringId)}</TableCell>
+        <TableCell className="max-w-xs text-sm">{r.courseId === null ? `Level: ${asString(d.level)}` : courseTitle(courses, r.courseId)}</TableCell>
         <TableCell className="text-sm tabular-nums">v{r.version}</TableCell>
         <TableCell className="whitespace-nowrap text-sm">{dmyOf(r.effectiveFrom)}</TableCell>
         <TableCell>{fileLink(d.backgroundKey, 'View')}</TableCell>
@@ -106,7 +106,7 @@ export function RowCells({ tab, row, offerings, onViewImage }: {
       </>
     );
     case 'grading': {
-      const linked = (Array.isArray(d.offeringIds) ? d.offeringIds : []).map((id) => offeringTitle(offerings, Number(id))).filter(Boolean);
+      const linked = (Array.isArray(d.courseIds) ? d.courseIds : []).map((id) => courseTitle(courses, Number(id))).filter(Boolean);
       return (
         <>
           <TableCell className="text-sm font-medium">{r.name}</TableCell>

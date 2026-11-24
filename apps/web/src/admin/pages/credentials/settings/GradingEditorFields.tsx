@@ -3,10 +3,10 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Field, Section, selectClass } from './editor-ui.js';
-import { CGPA_METHODS, PASS_RULES, type FormBand, type OfferingOption, type SettingForm } from './settings-model.js';
+import { CGPA_METHODS, PASS_RULES, type FormBand, type CourseOption, type SettingForm } from './settings-model.js';
 
-export function GradingEditorFields({ form, onChange, offerings }: {
-  form: SettingForm; onChange: (patch: Partial<SettingForm>) => void; offerings: OfferingOption[];
+export function GradingEditorFields({ form, onChange, courses }: {
+  form: SettingForm; onChange: (patch: Partial<SettingForm>) => void; courses: CourseOption[];
 }) {
   const setBand = (i: number, patch: Partial<FormBand>) => onChange({ bands: form.bands.map((b, j) => (j === i ? { ...b, ...patch } : b)) });
   return (
@@ -41,14 +41,14 @@ export function GradingEditorFields({ form, onChange, offerings }: {
           </div>
         ))}
       </Section>
-      <Section title="Linked TTII course offerings">
-        {offerings.length === 0 ? <p className="text-sm text-muted-foreground">No TTII-issued offerings.</p> : (
+      <Section title="Linked TTII courses">
+        {courses.length === 0 ? <p className="text-sm text-muted-foreground">No TTII courses yet (a course needs a certificate combination that includes TTII).</p> : (
           <div className="grid gap-2 @md:grid-cols-2">
-            {offerings.map((o) => (
+            {courses.map((o) => (
               <label key={o.id} className="flex items-center gap-2 text-sm">
                 <Checkbox
-                  checked={form.offeringIds.includes(o.id)}
-                  onCheckedChange={(v) => onChange({ offeringIds: v === true ? [...form.offeringIds, o.id] : form.offeringIds.filter((x) => x !== o.id) })}
+                  checked={form.courseIds.includes(o.id)}
+                  onCheckedChange={(v) => onChange({ courseIds: v === true ? [...form.courseIds, o.id] : form.courseIds.filter((x) => x !== o.id) })}
                 />
                 {o.title}
               </label>

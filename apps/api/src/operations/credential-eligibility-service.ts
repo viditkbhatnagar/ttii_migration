@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 
 import { getPrismaClient } from '../data/prisma-client.js';
 import { loadCandidates, type CandidateFilter, type LmsCandidate } from './credential-lms-adapter.js';
+import { boundCourseId, gradingCourseIds, loadCourseOfOffering } from './credential-scope.js';
 import {
   DEFAULT_GRADING, DEFAULT_GRADING_NAME, bindBatchRule, buildAcademic, daysSince, evaluateEligibility, isIssuedByDocs,
   type Academic, type Criterion, type RuleRow,
@@ -50,7 +51,7 @@ export interface ReadyRow {
   enrolmentNo: string;
   course: string;
   courseId: number;
-  offeringId: number;
+  offeringId: number | null;
   batch: string;
   centre: string;
   centreId: number | null;
@@ -87,11 +88,14 @@ export interface EligibilityDetail {
   subjects: Academic['subjects'];
 }
 
-function ruleRows(rows: Array<{ id: number; offering_id: number | null; version: number; effective_from: Date | null; is_active: boolean; name: string; data: string | null }>): RuleRow[] {
+function ruleRows(
+  rows: Array<{ id: number; offering_id: number | null; version: number; effective_from: Date | null; is_active: boolean; name: string; data: string | null }>,
+  courseOfOffering: ReadonlyMap<number, number>,
+): RuleRow[] {
   return rows.map((r) => {
     const data = parseConfigData<RuleData>(r.data, EMPTY_RULE);
     return {
-      id: r.id, offeringId: r.offering_id, version: r.version, effectiveFrom: ymdOf(r.effective_from), active: r.is_active, name: r.name,
+      id: r.id, courseId: boundCourseId(r, data, courseOfOffering), version: r.version, effectiveFrom: ymdOf(r.effective_from), active: r.is_active, name: r.name,
       data: { ...EMPTY_RULE, ...data, components: Array.isArray(data.components) ? data.components : [] },
     };
   });
@@ -118,12 +122,20 @@ export class CredentialEligibilityService {
       this.prisma.credential_learner_state.findMany({ where: { enrol_id: { in: enrolIds } } }),
       this.prisma.credential_documents.findMany({ where: { enrol_id: { in: enrolIds } }, select: { id: true, enrol_id: true, doc_type: true, status: true } }),
     ]);
-    const rules = ruleRows(ruleData);
-    const gradings = gradingData.map((g) => ({ name: g.name, data: { ...DEFAULT_GRADING, ...parseConfigData<GradingData>(g.data, DEFAULT_GRADING) } }));
+    const legacyOfferingIds = [
+      ...ruleData.map((r) => r.offering_id).filter((v): v is number => v !== null),
+      ...gradingData.flatMap((g) => parseConfigData<{ offeringIds?: unknown }>(g.data, {}).offeringIds).filter((v): v is number => typeof v === 'number'),
+    ];
+    const courseOfOffering = await loadCourseOfOffering(this.prisma, legacyOfferingIds);
+    const rules = ruleRows(ruleData, courseOfOffering);
+    const gradings = gradingData.map((g) => {
+      const data = { ...DEFAULT_GRADING, ...parseConfigData<GradingData>(g.data, DEFAULT_GRADING) };
+      return { name: g.name, data: { ...data, courseIds: gradingCourseIds(data, courseOfOffering) } };
+    });
     const today = this.today();
     return candidates.map((candidate): Evaluated => {
-      const rule = bindBatchRule(rules, candidate.offeringId, candidate.batchStart);
-      const grading = gradings.find((g) => Array.isArray(g.data.offeringIds) && g.data.offeringIds.includes(candidate.offeringId));
+      const rule = bindBatchRule(rules, candidate.courseId, candidate.batchStart);
+      const grading = gradings.find((g) => g.data.courseIds.includes(candidate.courseId));
       const academic = buildAcademic(candidate.facts, {
         reattempt: rule?.data.reattempt ?? 'Latest',
         grading: grading?.data ?? DEFAULT_GRADING,

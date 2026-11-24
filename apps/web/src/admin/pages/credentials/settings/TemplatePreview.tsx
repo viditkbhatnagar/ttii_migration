@@ -3,14 +3,14 @@ import { Award, QrCode, UserRound } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { asString } from '../../../shared/utils/admin-data-utils.js';
 import type { AdminPortalApi } from '../../../admin-portal-api.js';
-import { docTypeLabel, isPdfKey, type ConfigRow, type OfferingOption } from './settings-model.js';
+import { docTypeLabel, isPdfKey, type ConfigRow, type CourseOption } from './settings-model.js';
 
 // HTML mock-up of the template at A4 ratio with static sample values
 // (spec §7.3; CredentialTemplatePreview.tsx). Private images load through
 // short-lived signed URLs and are simply omitted when a URL is unavailable.
 
 export interface PreviewTemplate {
-  docType: string; level: string; offeringId: number | null; fields: string[]; signatoryIds: number[]; backContent: string; backgroundKey: string;
+  docType: string; level: string; courseId: number | null; fields: string[]; signatoryIds: number[]; backContent: string; backgroundKey: string;
 }
 
 const WIDTH = 'min(820px, calc(100vw - 2rem))';
@@ -20,8 +20,8 @@ async function signed(api: AdminPortalApi, token: string, key: string): Promise<
   try { return await api.credentialSettingFileUrl(token, key); } catch { return ''; }
 }
 
-export function TemplatePreview({ template, offerings, signatories, api, token, onClose }: {
-  template: PreviewTemplate; offerings: OfferingOption[]; signatories: ConfigRow[]; api: AdminPortalApi; token: string; onClose: () => void;
+export function TemplatePreview({ template, courses, signatories, api, token, onClose }: {
+  template: PreviewTemplate; courses: CourseOption[]; signatories: ConfigRow[]; api: AdminPortalApi; token: string; onClose: () => void;
 }) {
   const [background, setBackground] = useState('');
   const [signatures, setSignatures] = useState<Record<number, string>>({});
@@ -38,10 +38,10 @@ export function TemplatePreview({ template, offerings, signatories, api, token, 
   }, [api, token, template.backgroundKey, template.signatoryIds.join(',')]);
 
   const has = (field: string) => template.fields.includes(field);
-  const offering = offerings.find((o) => o.id === template.offeringId);
+  const course = courses.find((o) => o.id === template.courseId);
   const isMarksheet = template.docType === 'marksheet' || template.docType === 'transcript';
   const facts: Array<[string, string]> = [
-    ['Level', template.level || offering?.level || 'Diploma'], ['Duration', '12 months'], ['Credits', '30'], ['CGPA', '8.50'], ['Grade', 'A'], ['Exam month/year', 'November 2026'],
+    ['Level', template.level || course?.level || 'Diploma'], ['Duration', '12 months'], ['Credits', '30'], ['CGPA', '8.50'], ['Grade', 'A'], ['Exam month/year', 'November 2026'],
   ];
 
   return (
@@ -64,7 +64,7 @@ export function TemplatePreview({ template, offerings, signatories, api, token, 
           {has('Learner name') ? <h2 className="mt-4 text-center text-2xl font-semibold">Anjali Menon</h2> : null}
           {has('Photo') ? <div className="mx-auto mt-3 flex size-16 items-center justify-center rounded-md bg-muted"><UserRound aria-hidden="true" className="size-8 text-muted-foreground" /></div> : null}
           {has('Enrolment no.') ? <p className="mt-2 text-center text-xs text-muted-foreground">Enrolment: TTII/ENR/2026/001001</p> : null}
-          {has('Programme title') ? <p className="mt-5 text-center text-base font-semibold">{offering?.course || offering?.title || 'Early Years Education'}</p> : null}
+          {has('Programme title') ? <p className="mt-5 text-center text-base font-semibold">{course?.title || 'Early Years Education'}</p> : null}
           <div className="mt-5 grid grid-cols-2 gap-3 text-sm">
             {facts.filter(([f]) => has(f)).map(([f, v]) => <div key={f}><span className="text-xs text-muted-foreground">{f}</span><p>{v}</p></div>)}
           </div>

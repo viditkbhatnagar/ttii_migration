@@ -5,11 +5,11 @@ import { Input } from '@/components/ui/input';
 import { Field, Section, ToggleField, selectClass, thisYear } from './editor-ui.js';
 import {
   BINARY_COMPONENTS, COMPONENT_TYPES, RULE_PRESETS, newComponent, presetComponents,
-  type FormComponent, type OfferingOption, type SettingForm,
+  type FormComponent, type CourseOption, type SettingForm,
 } from './settings-model.js';
 
-export function RuleEditorFields({ form, onChange, offerings, isNewVersion }: {
-  form: SettingForm; onChange: (patch: Partial<SettingForm>) => void; offerings: OfferingOption[]; isNewVersion: boolean;
+export function RuleEditorFields({ form, onChange, courses, isNewVersion }: {
+  form: SettingForm; onChange: (patch: Partial<SettingForm>) => void; courses: CourseOption[]; isNewVersion: boolean;
 }) {
   const setComponent = (index: number, patch: Partial<FormComponent>) =>
     onChange({ components: form.components.map((c, i) => (i === index ? { ...c, ...patch } : c)) });
@@ -17,10 +17,10 @@ export function RuleEditorFields({ form, onChange, offerings, isNewVersion }: {
   return (
     <>
       <div className="grid gap-4 @xl:grid-cols-2">
-        <Field label="Course offering" htmlFor="rule-offering">
-          <select id="rule-offering" className={selectClass} value={form.offeringId} onChange={(e) => onChange({ offeringId: e.target.value })}>
-            <option value="">Select TTII course offering</option>
-            {offerings.map((o) => <option key={o.id} value={o.id}>{o.title}{o.course ? ` - ${o.course}` : ''}</option>)}
+        <Field label="Course" htmlFor="rule-course">
+          <select id="rule-course" className={selectClass} value={form.courseId} onChange={(e) => onChange({ courseId: e.target.value })}>
+            <option value="">Select a TTII course</option>
+            {courses.map((o) => <option key={o.id} value={o.id}>{o.title}</option>)}
           </select>
         </Field>
         <Field label="Rule type" htmlFor="rule-type">

@@ -34,7 +34,11 @@ function fake() {
       update: async ({ where, data }: { where: Row; data: Row }) => Object.assign(docs.find((d) => match(d, where)) as Row, data),
       create: async ({ data }: { data: Row }) => { const r = { id: docs.length + 1, replaced_by_id: null, storage_key: null, ...data }; docs.push(r); return r; },
     },
-    credential_offering_settings: { findUnique: async () => ({ issued_by_ttii: true, default_delivery_mode: 'via_centre' }) },
+    credential_offering_settings: { findUnique: async () => ({ default_delivery_mode: 'via_centre' }) },
+    // Scope: course 2 has a TTII combination.
+    certification_partners: { findMany: async () => [{ id: 1, partner_code: 'TTII' }] },
+    certificate_combination_partners: { findMany: async () => [{ combination_id: 1 }] },
+    certificate_combinations: { findMany: async () => [{ id: 1, course_id: 2 }] },
     credential_config: { findFirst: async () => null },
     credential_document_events: { create: async ({ data }: { data: Row }) => { const r = { id: events.length + 1, ...data }; events.push(r); return r; } },
     credential_notifications: { findUnique: async () => null, create: async ({ data }: { data: Row }) => { notices.push(data); } },

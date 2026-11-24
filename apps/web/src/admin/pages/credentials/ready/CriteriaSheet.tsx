@@ -71,7 +71,7 @@ export function CriteriaSheet({ api, token, row, onClose }: { api: AdminPortalAp
                 {detail.ruleVersion !== null ? <span className="text-sm text-muted-foreground">{detail.row.percent}% met · Rule v{detail.ruleVersion}</span> : null}
               </div>
               {detail.criteria.length === 0 && detail.ruleVersion === null ? (
-                <p className="text-sm text-muted-foreground">No completion rule effective for this batch.</p>
+                <p className="text-sm text-muted-foreground">No completion rule is effective for this course yet.</p>
               ) : (
                 <ul className="grid gap-2">
                   {detail.criteria.map((c) => (

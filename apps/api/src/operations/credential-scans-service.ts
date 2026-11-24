@@ -1,5 +1,6 @@
 import { getPrismaClient } from '../data/prisma-client.js';
-import { courseTitles, loadScopeOfferingIds, userNames, type Db } from './credential-delivery-reads.js';
+import { courseTitles, loadScopeCourseIds, userNames, type Db } from './credential-delivery-reads.js';
+import { isDocumentCourseInScope } from './credential-scope.js';
 import { NOT_SET_UP_MESSAGE, isMissingTable } from './credential-types.js';
 import type { Outcome } from './credential-delivery-service.js';
 
@@ -35,7 +36,7 @@ export class CredentialScansService {
   async overview(range: { from?: Date | null; to?: Date | null } = {}): Promise<Outcome<ScansOverview>> {
     const empty: ScansOverview = { ready: false, scans: [], alerts: [], counts: { all: 0, openAlerts: 0, notFound: 0 } };
     try {
-      const scope = await loadScopeOfferingIds(this.prisma);
+      const scope = await loadScopeCourseIds(this.prisma);
       const createdAt = { ...(range.from ? { gte: range.from } : {}), ...(range.to ? { lt: range.to } : {}) };
       const rawScans = await this.prisma.credential_scans.findMany({
         where: Object.keys(createdAt).length ? { created_at: createdAt } : {}, orderBy: [{ created_at: 'desc' }, { id: 'desc' }], take: SCAN_LIMIT,
@@ -43,7 +44,7 @@ export class CredentialScansService {
       const rawAlerts = await this.prisma.credential_scan_alerts.findMany({ orderBy: [{ created_at: 'desc' }, { id: 'desc' }], take: ALERT_LIMIT });
       const docIds = [...new Set([...rawScans.map((s) => s.document_id), ...rawAlerts.map((a) => a.document_id)].filter((v): v is number => v !== null))];
       const docs = docIds.length ? await this.prisma.credential_documents.findMany({ where: { id: { in: docIds } } }) : [];
-      const inScope = new Map(docs.filter((d) => d.offering_id !== null && scope.has(d.offering_id)).map((d) => [d.id, d]));
+      const inScope = new Map(docs.filter((d) => isDocumentCourseInScope(d.course_id, scope)).map((d) => [d.id, d]));
       const [courses, people] = await Promise.all([
         courseTitles(this.prisma, [...inScope.values()].map((d) => d.course_id)),
         userNames(this.prisma, rawAlerts.map((a) => a.reviewed_by)),
@@ -85,9 +86,9 @@ export class CredentialScansService {
       const alert = await this.prisma.credential_scan_alerts.findUnique({ where: { id: alertId } });
       if (!alert) return { status: 0, message: 'Alert not found.' };
       if (alert.document_id !== null) {
-        const scope = await loadScopeOfferingIds(this.prisma);
-        const doc = await this.prisma.credential_documents.findUnique({ where: { id: alert.document_id }, select: { offering_id: true } });
-        if (!doc || doc.offering_id === null || !scope.has(doc.offering_id)) return { status: 0, message: 'Alert not found.' };
+        const scope = await loadScopeCourseIds(this.prisma);
+        const doc = await this.prisma.credential_documents.findUnique({ where: { id: alert.document_id }, select: { course_id: true } });
+        if (!doc || !isDocumentCourseInScope(doc.course_id, scope)) return { status: 0, message: 'Alert not found.' };
       }
       const claimed = await this.prisma.credential_scan_alerts.updateMany({
         where: { id: alertId, reviewed_at: null }, data: { reviewed_by: actor, reviewed_at: this.now(), note: text },

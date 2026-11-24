@@ -128,7 +128,7 @@ function ReadyContent({ api, session, grants }: AdminPageProps & { grants: Crede
           ) : null}
         </div>
         {sorted.length === 0 ? (
-          <EmptyState icon={FileCheck2} title={`No ${stage} learners`} body={hasFilters ? 'No learners match these filters.' : 'Nothing to show in this stage.'} />
+          <EmptyState icon={FileCheck2} title={`No ${stage} learners`} body={hasFilters ? 'No learners match these filters.' : 'Students appear here when their certificate combination includes TTII and a completion rule exists for their course.'} />
         ) : (
           <div className="overflow-x-auto">
             <ReadyTable

@@ -3,6 +3,7 @@ import type { PrismaClient } from '@prisma/client';
 import { getPrismaClient } from '../data/prisma-client.js';
 import { fail, guarded, isoOf, ok, userNames, ymdOf, type Outcome } from './credential-common.js';
 import { CredentialEligibilityService, type ReadyRow } from './credential-eligibility-service.js';
+import { documentScopeWhere, isDocumentCourseInScope, ttiiCourseIds } from './credential-scope.js';
 import { parseSnapshot } from './credential-issue-model.js';
 import { DOC_TYPE_LABEL, parseConfigData, type CourierData, type DocType } from './credential-types.js';
 
@@ -94,9 +95,8 @@ export class CredentialIssuedReadService {
     private readonly origin = 'https://learn.teachersindia.in',
   ) {}
 
-  private async inScopeOfferings(): Promise<number[]> {
-    const rows = await this.prisma.credential_offering_settings.findMany({ where: { issued_by_ttii: true }, select: { offering_id: true } });
-    return rows.map((r) => r.offering_id);
+  private async scopeWhere(): Promise<ReturnType<typeof documentScopeWhere>> {
+    return documentScopeWhere(await ttiiCourseIds(this.prisma));
   }
 
   private async deliveryByDoc(ids: number[]): Promise<Map<number, { status: string; batchId: number | null }>> {
@@ -125,8 +125,7 @@ export class CredentialIssuedReadService {
 
   list(): Promise<Outcome<{ rows: IssuedRow[] }>> {
     return guarded(async () => {
-      const scope = await this.inScopeOfferings();
-      const docs = await this.prisma.credential_documents.findMany({ where: { offering_id: { in: scope } }, orderBy: [{ issue_date: 'desc' }, { id: 'desc' }] });
+      const docs = await this.prisma.credential_documents.findMany({ where: await this.scopeWhere(), orderBy: [{ issue_date: 'desc' }, { id: 'desc' }] });
       const [names, delivery] = await Promise.all([userNames(this.prisma, docs.map((d) => d.issued_by)), this.deliveryByDoc(docs.map((d) => d.id))]);
       return ok({ rows: this.toRows(docs, names, delivery) });
     });
@@ -134,8 +133,7 @@ export class CredentialIssuedReadService {
 
   detail(id: number): Promise<Outcome<IssuedDetail>> {
     return guarded(async () => {
-      const scope = await this.inScopeOfferings();
-      const doc = await this.prisma.credential_documents.findFirst({ where: { id, offering_id: { in: scope } } });
+      const doc = await this.prisma.credential_documents.findFirst({ where: { id, ...(await this.scopeWhere()) } });
       if (!doc) return fail('Document not found.');
       const [siblings, events, scans] = await Promise.all([
         this.prisma.credential_documents.findMany({ where: { enrol_id: doc.enrol_id }, orderBy: [{ doc_type: 'asc' }, { version: 'asc' }] }),
@@ -223,10 +221,10 @@ export class CredentialIssuedReadService {
     return doc ?? null;
   }
 
-  /** The document exists and belongs to a TTII-issued offering. */
+  /** The document exists and belongs to a TTII course (or has no course). */
   async isVisible(id: number): Promise<boolean> {
-    const doc = await this.prisma.credential_documents.findUnique({ where: { id }, select: { offering_id: true } });
-    return doc !== null && (await this.inScopeOfferings()).includes(doc.offering_id ?? -1);
+    const doc = await this.prisma.credential_documents.findUnique({ where: { id }, select: { course_id: true } });
+    return doc !== null && isDocumentCourseInScope(doc.course_id, await ttiiCourseIds(this.prisma));
   }
 
   async markFirstDownload(id: number): Promise<void> {

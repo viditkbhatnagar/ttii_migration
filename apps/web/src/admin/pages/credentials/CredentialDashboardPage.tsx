@@ -109,7 +109,7 @@ function DashboardContent({ api, session, onNavigate }: AdminPageProps) {
         <Card title="Delivery status" subtitle="Where issued documents are now"><EChart option={donutOption} className="h-64 w-full" ariaLabel="Delivery status of issued documents" /></Card>
       </div>
       <Card title="Needs attention" subtitle="Ready learners waiting longest">
-        <CredTable columns={attentionColumns} rows={data.needsAttention} rowKey={(r) => r.enrolmentNo + r.learner} empty="Nothing waiting to issue." pageSize={5} noun="learners" />
+        <CredTable columns={attentionColumns} rows={data.needsAttention} rowKey={(r) => r.enrolmentNo + r.learner} empty="Nothing waiting to issue. Students appear here when their certificate combination includes TTII and a completion rule exists for their course." pageSize={5} noun="learners" />
       </Card>
       <div className="grid gap-4 lg:grid-cols-3">
         <Card title="Recent activity">
