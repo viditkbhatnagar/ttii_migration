@@ -4119,6 +4119,23 @@ export class AdminPortalApi {
     return typeof url === 'string' ? url : '';
   }
 
+  /** A SAMPLE PDF of a built-in TTII design (fake data). Fetched, not linked: the route needs the auth token. */
+  async credentialBuiltInSamplePdf(authToken: string, id: string): Promise<Blob> {
+    const url = new URL('admin/credentials/settings/builtin_sample', this.apiClient.getBaseUrl());
+    url.searchParams.set('id', id);
+    url.searchParams.set('auth_token', authToken);
+    const response = await fetch(url);
+    if (!response.ok || !(response.headers.get('content-type') ?? '').includes('application/pdf')) {
+      let message = 'The sample could not be loaded.';
+      try {
+        const body = (await response.json()) as { message?: unknown };
+        if (typeof body.message === 'string' && body.message) message = body.message;
+      } catch { /* keep the default message */ }
+      throw new Error(message);
+    }
+    return response.blob();
+  }
+
   /** { ready, message, settings: { overdueDays, readyDays, centreModes } } */
   async loadCredentialDeliverySettings(authToken: string): Promise<Record<string, unknown>> {
     const payload = await this.get<LegacyEnvelope<unknown>>('/admin/credentials/settings/delivery', authToken);

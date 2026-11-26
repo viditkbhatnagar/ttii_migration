@@ -5,6 +5,8 @@ import { PDFDocument } from 'pdf-lib';
 
 import { requireAnyCredentialPermission, resolveCredentialPermissions, type PermissionLoader } from '../auth/permission-guards.js';
 import type { StorageProvider } from '../integrations/contracts.js';
+import { isDesignId, listBuiltInTemplates, renderBuiltInSample } from '../integrations/credential-builtin-designs.js';
+import { fileDesignAssets, type CredentialDesignAssets } from '../integrations/credential-design-assets.js';
 import { artworkProblem } from '../integrations/credential-design-pdf.js';
 import { intId, sniffFileType, text } from '../operations/centre-onboarding-model.js';
 import { SETTINGS_FILE_PREFIX, SETTINGS_IMAGE_MAX_BYTES } from '../operations/credential-settings-model.js';
@@ -23,6 +25,8 @@ export interface CredentialSettingsRouteDeps {
   storage?: StorageProvider | undefined;
   service?: CredentialSettingsService;
   permissionLoader?: PermissionLoader;
+  /** Where the built-in design artwork is read from (tests inject a fake). */
+  designAssets?: CredentialDesignAssets;
 }
 
 const SIGNED_URL_SECONDS = 300;
@@ -75,6 +79,7 @@ async function readImage(request: FastifyRequest): Promise<{ name: string; body:
 export function registerCredentialSettingsRoutes(app: FastifyInstance, deps: CredentialSettingsRouteDeps): void {
   const service = deps.service ?? new CredentialSettingsService();
   const load = deps.permissionLoader;
+  const designAssets = deps.designAssets ?? fileDesignAssets();
   const settingsGuard = { preHandler: [deps.requireAuth, requireAnyCredentialPermission(['settings'], load)] };
   const sharedReadGuard = { preHandler: [deps.requireAuth, requireAnyCredentialPermission(['settings', 'access'], load)] };
 
@@ -106,7 +111,10 @@ export function registerCredentialSettingsRoutes(app: FastifyInstance, deps: Cre
       const perms = await resolveCredentialPermissions(request, load);
       if (!perms.settings) { reply.code(403).send({ status: 0, message: 'You don\'t have the "credentials.settings" permission.', data: [] }); return; }
     }
-    reply.code(200).send({ status: 1, message: 'success', data: await service.list(category) });
+    const listed = await service.list(category);
+    // Templates: TTII's built-in designs ride along (read-only, no DB rows).
+    const data = category === 'template' ? { ...listed, builtIn: await listBuiltInTemplates(designAssets) } : listed;
+    reply.code(200).send({ status: 1, message: 'success', data });
   }));
 
   app.post('/admin/credentials/settings/save', settingsGuard, safe(async (request, reply) => {
@@ -158,6 +166,15 @@ export function registerCredentialSettingsRoutes(app: FastifyInstance, deps: Cre
     if (!deps.storage || !key.startsWith(SETTINGS_FILE_PREFIX) || key.includes('..')) { sendOutcome(reply, { status: 0, message: 'File not found.' }); return; }
     const url = await deps.storage.createSignedDownloadUrl({ key, expiresInSeconds: SIGNED_URL_SECONDS });
     sendOutcome(reply, { status: 1, message: 'success', data: { url, expiresInSeconds: SIGNED_URL_SECONDS } });
+  }));
+
+  /** A SAMPLE PDF of a built-in design (fake data, no QR) so admins can preview it. */
+  app.get('/admin/credentials/settings/builtin_sample', settingsGuard, safe(async (request, reply) => {
+    const id = text(payloadOf(request).id);
+    if (!isDesignId(id)) { sendOutcome(reply, { status: 0, message: 'Unknown built-in design.' }); return; }
+    const pdf = await renderBuiltInSample(designAssets, id);
+    if (!pdf) { sendOutcome(reply, { status: 0, message: 'The artwork for this design is missing on the server.' }); return; }
+    reply.code(200).header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${id}-sample.pdf"`).header('cache-control', 'private, no-store').send(pdf);
   }));
 
   // ── Delivery settings (the dialog the Delivery Tracking page mounts) ────────
