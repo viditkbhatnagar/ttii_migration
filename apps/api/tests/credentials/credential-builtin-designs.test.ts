@@ -55,10 +55,10 @@ describe('built-in template entries', () => {
 describe('settings routes: built-in designs', () => {
   test('the template list carries them; other categories do not', async () => {
     const app = makeApp(await withArtwork());
-    const tpl = (await app.inject({ method: 'GET', url: '/admin/credentials/settings/list?category=template&auth_token=super' })).json() as { data: { builtIn: unknown[]; rows: unknown[] } };
+    const tpl = (await app.inject({ method: 'GET', url: '/admin/credentials/settings/list?category=template&auth_token=super' })).json<{ data: { builtIn: unknown[]; rows: unknown[] } }>();
     expect(tpl.data.builtIn).toHaveLength(3);
     expect(tpl.data.rows).toEqual([]);
-    const other = (await app.inject({ method: 'GET', url: '/admin/credentials/settings/list?category=grading&auth_token=super' })).json() as { data: Record<string, unknown> };
+    const other = (await app.inject({ method: 'GET', url: '/admin/credentials/settings/list?category=grading&auth_token=super' })).json<{ data: Record<string, unknown> }>();
     expect(other.data.builtIn).toBeUndefined();
   });
   test('the sample streams a PDF; unknown id, missing artwork and no auth are refused', async () => {
@@ -67,10 +67,10 @@ describe('settings routes: built-in designs', () => {
     expect(ok.statusCode).toBe(200);
     expect(ok.headers['content-type']).toBe('application/pdf');
     expect(ok.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');
-    const bad = (await app.inject({ method: 'GET', url: '/admin/credentials/settings/builtin_sample?id=nope&auth_token=super' })).json() as { status: number };
+    const bad = (await app.inject({ method: 'GET', url: '/admin/credentials/settings/builtin_sample?id=nope&auth_token=super' })).json<{ status: number }>();
     expect(bad.status).toBe(0);
     const missing = await makeApp(withoutArtwork).inject({ method: 'GET', url: '/admin/credentials/settings/builtin_sample?id=ttii-certificate&auth_token=super' });
-    expect((missing.json() as { status: number }).status).toBe(0);
+    expect(missing.json<{ status: number }>().status).toBe(0);
     expect((await app.inject({ method: 'GET', url: '/admin/credentials/settings/builtin_sample?id=ttii-certificate' })).statusCode).toBe(401);
   });
 });
