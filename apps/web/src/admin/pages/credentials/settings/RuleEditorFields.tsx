@@ -31,7 +31,7 @@ export function RuleEditorFields({ form, onChange, courses, isNewVersion }: {
             {RULE_PRESETS.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
         </Field>
-        <Field label="Effective from">
+        <Field label="Effective from" hint="Batches starting on or after this date use this rule. Batches that started before the course's first rule also use the first rule.">
           <DmyDateInput value={form.effectiveFrom} onChange={(v) => onChange({ effectiveFrom: v })} minYear={2020} maxYear={thisYear + 5} />
         </Field>
         <Field label="Re-attempt handling" htmlFor="rule-reattempt">

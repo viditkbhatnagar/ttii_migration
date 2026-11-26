@@ -39,11 +39,21 @@ export interface RuleRow {
   data: RuleData;
 }
 
-/** Latest active rule of the course with effective_from <= batch start, by version (spec §3). */
+/**
+ * The rule a batch is judged by (spec §3): the latest active rule of the course with
+ * effective_from <= the batch start, by version, so a changed rule only reaches the batches that
+ * start after it. A batch that started BEFORE the course's first rule uses that first rule (Naji
+ * 2026-11-26: a rule created today with today's date matched none of the batches already running,
+ * and every student showed "No rule effective for this batch").
+ */
 export function bindBatchRule(rules: readonly RuleRow[], courseId: number, batchStart: string): RuleRow | undefined {
-  return rules
-    .filter((r) => r.courseId === courseId && r.active && r.effectiveFrom !== '' && r.effectiveFrom <= batchStart)
+  const course = rules.filter((r) => r.courseId === courseId && r.active && r.effectiveFrom !== '');
+  const effective = course
+    .filter((r) => r.effectiveFrom <= batchStart)
     .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom) || b.version - a.version)[0];
+  if (effective) return effective;
+  // Earlier than every rule (or no known batch start): the course's first rule, its latest version.
+  return [...course].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom) || b.version - a.version)[0];
 }
 
 // ── Criteria ─────────────────────────────────────────────────────────────────
@@ -123,7 +133,7 @@ export function evaluateEligibility(input: EligibilityInput, rule: RuleRow | und
     criteria,
     percent: criteria.length ? Math.round((criteria.filter((c) => c.met).length / criteria.length) * 100) : 0,
     failure: !rule
-      ? 'No rule effective for this batch'
+      ? 'No completion rule for this course yet'
       : criteria.filter((c) => c.mandatory && !c.met).map((c) => c.label).join(', '),
   };
 }

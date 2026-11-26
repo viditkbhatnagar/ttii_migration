@@ -39,7 +39,7 @@ describe('Ready to Issue eligibility', () => {
   test('a missing rule never silently qualifies', () => {
     const r = evaluateEligibility(base, undefined, TODAY);
     expect(r.status).toBe('Not Eligible');
-    expect(r.failure).toBe('No rule effective for this batch');
+    expect(r.failure).toBe('No completion rule for this course yet');
   });
   test('an override forces Ready, but a hold still beats it, and it skips the date check', () => {
     const failing = { ...base, values: {}, completionDate: '2027-01-01' };
@@ -63,6 +63,16 @@ describe('rule binding', () => {
   const v2: RuleRow = { ...rule, id: 2, version: 2, effectiveFrom: '2026-06-01' };
   test('a batch starting before version 2 keeps version 1', () => expect(bindBatchRule([rule, v2], 10, '2026-03-01')?.id).toBe(1));
   test('a later batch takes the latest effective version', () => expect(bindBatchRule([rule, v2], 10, '2026-07-01')?.id).toBe(2));
+  test('a batch that started before the first rule uses the first rule', () => {
+    // Naji 2026-11-26: a rule created today must cover the batches already running.
+    expect(bindBatchRule([rule, v2], 10, '2025-01-15')?.id).toBe(1);
+    expect(bindBatchRule([v2], 10, '2025-01-15')?.id).toBe(2);
+    expect(bindBatchRule([rule, v2], 10, '')?.id).toBe(1);
+  });
+  test('the first rule on the same date: its latest version', () => {
+    const v1b: RuleRow = { ...rule, id: 3, version: 3 };
+    expect(bindBatchRule([rule, v1b, v2], 10, '2025-01-15')?.id).toBe(3);
+  });
   test('inactive rules and other courses are ignored', () => {
     expect(bindBatchRule([{ ...rule, active: false }], 10, '2026-03-01')).toBeUndefined();
     expect(bindBatchRule([rule], 11, '2026-03-01')).toBeUndefined();
