@@ -3660,6 +3660,15 @@ export class AdminPortalApi {
     });
   }
 
+  /** Row count of every report (one request), for the Reports tab chips. */
+  async credReportCounts(authToken: string, range: { from?: string; to?: string } = {}): Promise<Record<string, number>> {
+    const payload = await this.get<LegacyEnvelope<unknown>>('/admin/credentials/reports/counts', authToken, {
+      ...(range.from ? { from: range.from } : {}), ...(range.to ? { to: range.to } : {}),
+    });
+    const counts = asRecord(asRecord(payload.data)?.counts) ?? {};
+    return Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, Number(v) || 0]));
+  }
+
   // ── Completion Policies & Certificates ──────────────────────────
 
   async listCompletionPolicies(authToken: string): Promise<Record<string, unknown>[]> {
