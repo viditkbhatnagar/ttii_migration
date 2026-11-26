@@ -15,7 +15,16 @@ const missingTable = Object.assign(new Error('The table `credential_config` does
 
 interface Cfg { id: number; category: string; name: string; offering_id: number | null; version: number; effective_from: Date | null; is_active: boolean; data: string | null; deleted_at: Date | null; updated_at: Date | null; created_at: Date | null }
 
-function world(opts: { courses?: number[]; offeringCourse?: Record<number, number>; missing?: boolean; docs?: Array<{ offering_id: number; document_no: string }> } = {}) {
+type DocWhere = { document_no?: string | { startsWith: string }; doc_type?: string; snapshot?: { contains: string } };
+function docMatches(d: { document_no: string; doc_type?: string; snapshot?: string }, w: DocWhere): boolean {
+  if (w.doc_type !== undefined && (d.doc_type ?? 'certificate') !== w.doc_type) return false;
+  if (typeof w.document_no === 'string' && d.document_no !== w.document_no) return false;
+  if (typeof w.document_no === 'object' && !d.document_no.startsWith(w.document_no.startsWith)) return false;
+  if (w.snapshot && !(d.snapshot ?? '').includes(w.snapshot.contains)) return false;
+  return true;
+}
+
+function world(opts: { courses?: number[]; offeringCourse?: Record<number, number>; missing?: boolean; docs?: Array<{ offering_id: number; document_no: string; doc_type?: string; snapshot?: string }>; holds?: Array<{ reason: string }> } = {}) {
   const cfg: Cfg[] = [];
   const audit: Array<{ action: string; entity: string; entity_id: number | null; before_json: string | null; after_json: string | null; actor_user_id: number | null }> = [];
   const series: Array<{ id: number; doc_type: string; prefix: string; year: number; padding: number; next_number: number; reset_yearly: boolean }> = [];
@@ -67,8 +76,13 @@ function world(opts: { courses?: number[]; offeringCourse?: Record<number, numbe
     course: { findMany: (a: { where: { id: { in: number[] } } }) => Promise.resolve(a.where.id.in.map((id) => ({ id, title: id === 2 ? 'PG Diploma in Montessori' : `Course ${id}` }))) },
     credential_documents: {
       count: (a: { where: { offering_id: number } }) => Promise.resolve((opts.docs ?? []).filter((d) => d.offering_id === a.where.offering_id).length),
-      findFirst: (a: { where: { document_no: string } }) => Promise.resolve((opts.docs ?? []).find((d) => d.document_no === a.where.document_no) ? { id: 1 } : null),
+      findFirst: (a: { where: DocWhere }) => Promise.resolve((opts.docs ?? []).find((d) => docMatches(d, a.where)) ? { id: 1 } : null),
+      findMany: (a: { where?: DocWhere; distinct?: string[] }) => {
+        const rows = (opts.docs ?? []).filter((d) => docMatches(d, a.where ?? {})).map((d) => ({ doc_type: d.doc_type ?? 'certificate', document_no: d.document_no }));
+        return Promise.resolve(a.distinct ? rows.filter((r, i) => rows.findIndex((x) => x.doc_type === r.doc_type) === i) : rows);
+      },
     },
+    credential_holds: { findFirst: (a: { where: { reason: string } }) => Promise.resolve((opts.holds ?? []).find((h) => h.reason === a.where.reason) ? { id: 1 } : null) },
     credential_number_series: {
       findMany: () => { gate(); return Promise.resolve(series); },
       findUnique: (a: { where: { id?: number; doc_type?: string } }) => { gate(); return Promise.resolve(series.find((s) => (a.where.id !== undefined ? s.id === a.where.id : s.doc_type === a.where.doc_type)) ?? null); },
@@ -222,7 +236,7 @@ describe('number series, signatories, grading, hold reasons, couriers', () => {
     const w = world({ docs: [{ offering_id: 1, document_no: 'TTII/CERT/2026/000005' }] });
     const clash = await w.service.saveSeries(1, { doc_type: 'certificate', prefix: 'TTII/CERT', year: 2026, padding: 6, next_number: 5 });
     expect(clash.status).toBe(0);
-    expect(clash.message).toContain('TTII/CERT/2026/000005 has already been issued');
+    expect(clash.message).toContain('Number 5 has already been issued for TTII/CERT/2026');
     expect((await w.service.saveSeries(1, { doc_type: 'certificate', prefix: 'TTII/CERT', year: 2026, padding: 6, next_number: 6 })).status).toBe(1);
   });
 
@@ -250,6 +264,39 @@ describe('number series, signatories, grading, hold reasons, couriers', () => {
     expect(isValidTrackingUrl('https://track.example.com/')).toBe(false);
     expect(isValidTrackingUrl('javascript:alert({AWB})')).toBe(false);
     expect(parseCourierInput({ name: 'DTDC', data: { trackingUrlPattern: 'ftp://x/{AWB}' } })).toEqual({ ok: false, message: 'Use an HTTPS tracking URL containing {AWB}.' });
+  });
+
+  test('a number series can never be set at or below the last number issued, nor deleted once used', async () => {
+    const w = world({ docs: [{ offering_id: 1, document_no: 'TTII/CERT/2026/000020' }, { offering_id: 1, document_no: 'TTII/CERT/2026/000007-R1' }] });
+    const below = await w.service.saveSeries(1, { doc_type: 'certificate', prefix: 'TTII/CERT', year: 2026, padding: 6, next_number: 15 });
+    expect(below.status).toBe(0);
+    expect(below.message).toBe('Number 20 has already been issued for TTII/CERT/2026. Set the next number above 20.');
+    // another year is a different sequence
+    const created = await w.service.saveSeries(1, { doc_type: 'certificate', prefix: 'TTII/CERT', year: 2027, padding: 6, next_number: 1 });
+    expect(created.status).toBe(1);
+    expect((await w.service.listSeries()).rows[0]?.inUse).toBe(true);
+    const del = await w.service.remove(1, 'number_series', created.data!.id);
+    expect(del).toEqual({ status: 0, message: 'This number series has been used by issued documents and cannot be deleted.' });
+  });
+
+  test('a used grading scheme or hold reason cannot be deleted (deactivate instead) and lists as in use', async () => {
+    const w = world({
+      docs: [{ offering_id: 1, document_no: 'D/1', snapshot: JSON.stringify({ academic: { x: 1, gradingName: 'Scheme A' } }) }],
+      holds: [{ reason: 'Fee dues' }],
+    });
+    const used = await w.service.save(1, 'grading', { name: 'Scheme A', data: { scaleMax: 10, passMinimum: 40, bands: [{ min: 0, max: 100, grade: 'A', points: 10 }] } });
+    expect(used.status).toBe(1);
+    const hold = await w.service.save(1, 'hold_reason', { name: 'Fee dues' });
+    const free = await w.service.save(1, 'hold_reason', { name: 'Other' });
+    const refusal = await w.service.remove(1, 'grading', used.data!.id);
+    expect(refusal.status).toBe(0);
+    expect(refusal.message).toContain('Deactivate it instead');
+    expect((await w.service.list('grading')).rows.find((r) => r.id === used.data!.id)?.inUse).toBe(true);
+    expect((await w.service.remove(1, 'hold_reason', hold.data!.id)).message).toContain('Deactivate it instead');
+    const rows = (await w.service.list('hold_reason')).rows;
+    expect(rows.find((r) => r.id === hold.data!.id)?.inUse).toBe(true);
+    expect(rows.find((r) => r.id === free.data!.id)?.inUse).toBe(false);
+    expect((await w.service.remove(1, 'hold_reason', free.data!.id)).status).toBe(1);
   });
 
   test('hold reasons and couriers save, edit and soft-delete with audit', async () => {

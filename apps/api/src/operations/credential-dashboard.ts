@@ -12,6 +12,9 @@ const NEEDS_ATTENTION = 5;
 const RECENT_ACTIVITY = 10;
 const OVERDUE_PANEL = 5;
 const ALERT_PANEL = 5;
+/** Learners not linked to a centre are TTII-direct (Naji QA 2026-11-26). */
+export const TTII_DIRECT = 'TTII direct';
+const centreOf = (name: string): string => name.trim() || TTII_DIRECT;
 const ACTIVITY_ACTIONS = ['Issue', 'Duplicate', 'Correction', 'Revoke', 'Restore'];
 const RETURNED_STATUSES = ['returned', 'address_issue', 'lost'];
 
@@ -34,6 +37,10 @@ export interface DashboardView {
   issuedByMonth: Array<{ month: string; count: number }>;
   issuanceByCourse: Array<{ course: string; count: number }>;
   deliveryStatus: Array<{ label: string; count: number }>;
+  /** The real number of Ready learners (the list shows only the longest-waiting few). */
+  needsAttentionTotal: number;
+  /** Learners of courses with no completion rule. */
+  ruleMissing: { learners: number; courses: Array<{ course: string; learners: number }> };
   needsAttention: Array<{ enrolmentNo: string; learner: string; course: string; centre: string; daysWaiting: number; late: boolean }>;
   recentActivity: Array<{ learner: string; action: string; user: string; at: string }>;
   overdueParcels: Array<{ batchNo: string; daysLate: number; learner: string; courier: string }>;
@@ -73,7 +80,7 @@ export function buildDashboard(data: InsightsData): DashboardView {
     ...trend(countByMonth(readyMonths, thisMonth), countByMonth(readyMonths, prevMonth), false), tone: 'neutral',
     table: {
       columns: [['learner', 'Learner'], ['enrolmentNo', 'Enrolment'], ['course', 'Course'], ['centre', 'Centre'], ['daysWaiting', 'Days waiting'], ['reason', 'Reason']].map(([key, label]) => ({ key: key ?? '', label: label ?? '' })),
-      rows: (ready ?? []).map((r) => ({ learner: r.learner, enrolmentNo: r.enrolmentNo, course: r.course, centre: r.centre, daysWaiting: r.daysWaiting, reason: r.holdReasons.join(', ') })),
+      rows: (ready ?? []).map((r) => ({ learner: r.learner, enrolmentNo: r.enrolmentNo, course: r.course, centre: centreOf(r.centre), daysWaiting: r.daysWaiting, reason: r.holdReasons.join(', ') })),
     },
   };
 
@@ -84,14 +91,14 @@ export function buildDashboard(data: InsightsData): DashboardView {
     ...trend(countByMonth(issuedMonths, thisMonth), countByMonth(issuedMonths, prevMonth), true), tone: 'neutral',
     table: {
       columns: [['documentNo', 'Document'], ['learner', 'Learner'], ['course', 'Course'], ['centre', 'Centre'], ['date', 'Date'], ['status', 'Status']].map(([key, label]) => ({ key: key ?? '', label: label ?? '' })),
-      rows: data.docs.filter((d) => d.issueDate.startsWith(thisMonth)).map((d) => ({ documentNo: d.documentNo, learner: d.learner, course: d.course, centre: d.centre, date: d.issueDate, status: d.status })),
+      rows: data.docs.filter((d) => d.issueDate.startsWith(thisMonth)).map((d) => ({ documentNo: d.documentNo, learner: d.learner, course: d.course, centre: centreOf(d.centre), date: d.issueDate, status: d.status })),
     },
   };
 
   const itemRow = (item: ItemFact): Record<string, string | number> => {
     const doc = docOf.get(item.documentId);
     return {
-      documentNo: doc?.documentNo ?? '', learner: doc?.learner ?? '', course: doc?.course ?? '', centre: doc?.centre ?? '',
+      documentNo: doc?.documentNo ?? '', learner: doc?.learner ?? '', course: doc?.course ?? '', centre: centreOf(doc?.centre ?? ''),
       status: ITEM_STATUS_LABEL[item.status], parcel: item.batchNo, overdue: isOverdue(item.dispatchedAt, item.status, now, settings.overdueDays) ? 'Yes' : 'No',
     };
   };
@@ -150,9 +157,10 @@ export function buildDashboard(data: InsightsData): DashboardView {
   }
 
   const needsAttention = [...(ready ?? [])].sort((a, b) => b.daysWaiting - a.daysWaiting).slice(0, NEEDS_ATTENTION).map((r) => ({
-    enrolmentNo: r.enrolmentNo, learner: r.learner, course: r.course, centre: r.centre, daysWaiting: r.daysWaiting,
+    enrolmentNo: r.enrolmentNo, learner: r.learner, course: r.course, centre: centreOf(r.centre), daysWaiting: r.daysWaiting,
     late: isReadyLate(r.daysWaiting, settings.readyDays),
   }));
+  const ruleMissingCourses = data.ruleMissing ?? [];
   const recentActivity = data.docEvents.filter((e) => ACTIVITY_ACTIONS.includes(e.action))
     .sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, RECENT_ACTIVITY)
     .map((e) => ({ learner: docOf.get(e.documentId)?.learner ?? '', action: e.action, user: e.user, at: e.at.toISOString() }));
@@ -168,6 +176,8 @@ export function buildDashboard(data: InsightsData): DashboardView {
       { label: 'Digital', count: digital }, { label: 'Printed', count: printed }, { label: 'In transit', count: transit },
       { label: 'Delivered', count: delivered }, { label: 'Returned', count: returned },
     ],
+    needsAttentionTotal: ready ? ready.length : 0,
+    ruleMissing: { learners: ruleMissingCourses.reduce((sum, c) => sum + c.learners, 0), courses: ruleMissingCourses },
     needsAttention, recentActivity, overdueParcels, openAlerts, settings: { overdueDays: settings.overdueDays, readyDays: settings.readyDays },
   };
 }

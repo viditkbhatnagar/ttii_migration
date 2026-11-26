@@ -18,7 +18,7 @@ import {
 } from './credential-issue-model.js';
 import { dateOnly, dmy, emitCredentialNotice, fail, guarded, istToday, notify, ok, ymdOf, type Outcome } from './credential-common.js';
 import {
-  DOC_TYPE_LABEL, parseConfigData, type DeliveryMode, type DeliverySettingsData, type DocType, type SignatoryData, type TemplateData,
+  DOC_TYPE_LABEL, ISSUABLE_DOC_TYPES, parseConfigData, type DeliveryMode, type DeliverySettingsData, type DocType, type SignatoryData, type TemplateData,
   DEFAULT_DELIVERY_SETTINGS,
 } from './credential-types.js';
 
@@ -84,10 +84,10 @@ export class CredentialIssueService {
     return pick ? { id: pick.r.id, name: pick.r.name, version: pick.r.version, data: pick.data } : { id: null, name: 'TTII layout', version: null, data: null };
   }
 
-  /** Signatories valid on the date; limited to the template's list when a template is bound. */
+  /** Signatories valid on the date; limited to the template's list when it names any (an empty list means every active signatory). */
   private async signatoriesFor(db: PrismaClient | Tx, ids: number[] | null, date: string): Promise<Array<{ id: number; name: string; designation: string; signatureKey: string | null }>> {
     const rows = await db.credential_config.findMany({
-      where: { category: 'signatory', deleted_at: null, is_active: true, ...(ids ? { id: { in: ids } } : {}) },
+      where: { category: 'signatory', deleted_at: null, is_active: true, ...(ids && ids.length > 0 ? { id: { in: ids } } : {}) },
       orderBy: { id: 'asc' },
     });
     return rows
@@ -104,6 +104,50 @@ export class CredentialIssueService {
     const data = parseConfigData<DeliverySettingsData>(settings?.data, DEFAULT_DELIVERY_SETTINGS);
     const override = centreId ? data.centreModes?.[String(centreId)] : undefined;
     return (override ?? (row?.default_delivery_mode as DeliveryMode | undefined) ?? 'digital');
+  }
+
+  /**
+   * Why a document of this type cannot be printed yet, or null when it can. The Controller of
+   * Examinations' signature is printed from an image, and the design (a template, or TTII's
+   * built-in artwork + fonts) must be readable, so issuing waits for both (Naji QA 2026-11-26).
+   */
+  private async printableReason(
+    template: ResolvedTemplate,
+    sigs: ReadonlyArray<{ signatureKey: string | null }>,
+    docType: DocType,
+    level: string | null,
+    courseTitle: string,
+  ): Promise<string | null> {
+    if (!sigs.some((s) => !!s.signatureKey)) {
+      return 'Add an active signatory with a signature image in Settings > Signatories before issuing.';
+    }
+    if (template.id !== null) return null;
+    const design = designFor(docType, level);
+    if (design === null) return null; // provisional / transcript: the built-in generic layout
+    const [artwork, fonts] = await Promise.all([this.assets.artwork(design), this.assets.fonts()]);
+    if (isPdf(artwork) && fonts) return null;
+    return `No template is available for ${DOC_TYPE_LABEL[docType].toLowerCase()} of ${courseTitle || 'this course'}. Add one in Settings > Templates, or install TTII's design files on the server.`;
+  }
+
+  /** Per TTII course and document type: can it be issued right now, and if not why (drives the Generate menu). */
+  async issueReadiness(): Promise<Outcome<{ rows: Array<{ courseId: number; course: string; docType: DocType; canIssue: boolean; reason: string }> }>> {
+    return guarded(async () => {
+      const today = this.today();
+      const scope = [...await ttiiCourseIds(this.prisma)];
+      const courses = scope.length > 0 ? await this.prisma.course.findMany({ where: { id: { in: scope } }, select: { id: true, title: true } }) : [];
+      const rows: Array<{ courseId: number; course: string; docType: DocType; canIssue: boolean; reason: string }> = [];
+      for (const c of courses) {
+        const title = (c.title ?? '').trim();
+        const level = levelFromCourseTitle(title);
+        for (const docType of ISSUABLE_DOC_TYPES) {
+          const template = await this.resolveTemplate(c.id, docType, today, level);
+          const sigs = await this.signatoriesFor(this.prisma, template.data ? template.data.signatoryIds : null, today);
+          const reason = await this.printableReason(template, sigs, docType, level, title);
+          rows.push({ courseId: c.id, course: title, docType, canIssue: reason === null, reason: reason ?? '' });
+        }
+      }
+      return ok({ rows });
+    });
   }
 
   // ── Issue ──────────────────────────────────────────────────────────────────
@@ -140,6 +184,8 @@ export class CredentialIssueService {
         for (const docType of docTypes as DocType[]) {
           const template = await this.resolveTemplate(e.candidate.courseId, docType, today, level);
           const sigs = await this.signatoriesFor(this.prisma, template.data ? template.data.signatoryIds : null, today);
+          const blocked = await this.printableReason(template, sigs, docType, level, e.candidate.courseTitle);
+          if (blocked) return fail(blocked);
           plans.push({
             e, docType, template, mode, signatoryIds: sigs.map((s) => s.id),
             snapshot: this.buildSnapshot(e, docType, level ?? '', durationOf.get(e.candidate.courseId) ?? '', template, sigs, today),
@@ -315,7 +361,7 @@ export class CredentialIssueService {
     // different design and record it as the issued document; renderAndStore fails and the
     // document's "Regenerate PDF" retries.
     if (layout.backgroundKey && !background && layout.design) return null;
-    const designed = await this.renderDesign(doc, snap, layout.design ?? null, background, signatories[0]?.image ?? null, qrPng, copyLabel);
+    const designed = await this.renderDesign(doc, snap, layout.design ?? null, background, (signatories.find((sg) => sg.image)?.image ?? null), qrPng, copyLabel);
     if (designed) return designed;
     const input: CredentialPdfInput = {
       docType: doc.doc_type as CredentialPdfInput['docType'],

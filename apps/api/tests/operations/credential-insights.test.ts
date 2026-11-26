@@ -17,7 +17,7 @@ const item = (id: number, documentId: number, over: Partial<ItemFact> = {}): Ite
 
 function data(over: Partial<InsightsData> = {}): InsightsData {
   return {
-    now: NOW, settings: { overdueDays: 10, readyDays: 3, centreModes: {} }, docs: [], items: [], docEvents: [], scans: [], alerts: [], holds: [], ready: null,
+    now: NOW, settings: { overdueDays: 10, readyDays: 3, readyNotIssuedDays: 7, centreModes: {} }, docs: [], items: [], docEvents: [], scans: [], alerts: [], holds: [], ready: null,
     modes: new Map(), ...over,
   };
 }
@@ -41,6 +41,18 @@ describe('dashboard', () => {
     const view = buildDashboard(data({ ready }));
     expect(view.kpis[0]?.value).toBe(3);
     expect(view.needsAttention.map((r) => [r.daysWaiting, r.late])).toEqual([[9, true], [4, true], [3, false]]);
+  });
+
+  test('needs-attention reports the real Ready total, shows "TTII direct" for centre-less learners, and lists rule-missing courses', () => {
+    const ready = Array.from({ length: 8 }, (_, i) => ({
+      enrolId: i, enrolmentNo: `E${i}`, learner: `L${i}`, course: 'C', batch: 'B', centreId: null, centre: '', completionDate: '2026-11-05', daysWaiting: i, holdReasons: [],
+    }));
+    const view = buildDashboard(data({ ready, ruleMissing: [{ course: 'Yoga', learners: 2 }, { course: 'Art', learners: 1 }] }));
+    expect(view.needsAttention).toHaveLength(5);
+    expect(view.needsAttentionTotal).toBe(8);
+    expect(view.needsAttention[0]?.centre).toBe('TTII direct');
+    expect(view.ruleMissing).toEqual({ learners: 3, courses: [{ course: 'Yoga', learners: 2 }, { course: 'Art', learners: 1 }] });
+    expect(buildDashboard(data()).ruleMissing).toEqual({ learners: 0, courses: [] });
   });
 
   test('awaiting dispatch, dispatched-not-delivered with overdue, and the delivery donut', () => {

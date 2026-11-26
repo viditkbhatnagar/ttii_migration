@@ -175,7 +175,7 @@ export async function loadCandidates(
   const centreCodeById = new Map(centres.map((c) => [c.id, clean((c as { centre_id?: string | null }).centre_id)]));
 
   const birthDates = await loadBirthDates(prisma, picked.map((p) => p.app.id), userIds);
-  const [attendance, progress, fees, assignmentPct] = await Promise.all([
+  const [attendance, progress, fees, { overall: assignmentPct, each: assignmentEach }] = await Promise.all([
     loadAttendance(prisma, userIds, courseIds, users),
     loadProgress(prisma, userIds, courseIds, picked.map(({ enrol }) => [enrol.user_id as number, enrol.course_id as number] as const)),
     loadFees(prisma, userIds),
@@ -220,6 +220,7 @@ export async function loadCandidates(
         examsIncluded: included,
         examsPublished: published,
         assignmentsPct: assignmentPct.get(key) ?? null,
+        assignmentPcts: assignmentEach.get(key),
         attendancePct: attendance.get(key) ?? null,
         progressPct: progress.get(key) ?? null,
         feesCleared: payment ? payment.total > 0 && payment.paid >= payment.total : false,
@@ -421,8 +422,9 @@ async function loadFees(prisma: PrismaClient, userIds: number[]): Promise<Map<st
   return new Map(rows.map((r) => [`${Number(r.user_id)}:${Number(r.course_id)}`, { total: Number(r.total), paid: Number(r.paid) }]));
 }
 
-async function loadAssignments(prisma: PrismaClient, userIds: number[], courseIds: number[]): Promise<Map<string, number>> {
+async function loadAssignments(prisma: PrismaClient, userIds: number[], courseIds: number[]): Promise<{ overall: Map<string, number>; each: Map<string, number[]> }> {
   const out = new Map<string, number>();
+  const each = new Map<string, number[]>();
   const assignments = await prisma.$queryRaw<Array<{ id: number; cohort_id: number; course_id: number; total_marks: number | null }>>`
     SELECT a.id, COALESCE(a.cohort_id, 0) AS cohort_id, m.course_id, a.total_marks
     FROM assignment a
@@ -433,7 +435,7 @@ async function loadAssignments(prisma: PrismaClient, userIds: number[], courseId
       SELECT cohort_id, course_id FROM cohort_courses
     ) m ON m.cohort_id = c.id
     WHERE m.course_id IN (${Prisma.join(courseIds)}) AND a.deleted_at IS NULL`;
-  if (assignments.length === 0) return out;
+  if (assignments.length === 0) return { overall: out, each };
   const cohortsOf = await cohortsByUserCourse(prisma, userIds, courseIds);
   const submissions = await prisma.assignment_submissions.findMany({
     where: { deleted_at: null, user_id: { in: userIds }, assignment_id: { in: assignments.map((a) => Number(a.id)) } },
@@ -452,6 +454,9 @@ async function loadAssignments(prisma: PrismaClient, userIds: number[], courseId
     if (required.length === 0 || max <= 0) continue;
     const got = required.reduce((s, a) => s + Math.min(marksOf.get(`${userId}:${Number(a.id)}`) ?? 0, a.total_marks ?? 0), 0);
     out.set(key, Math.round((got / max) * 1000) / 10);
+    each.set(key, required
+      .filter((a) => (a.total_marks ?? 0) > 0)
+      .map((a) => Math.round((Math.min(marksOf.get(`${userId}:${Number(a.id)}`) ?? 0, a.total_marks ?? 0) / (a.total_marks as number)) * 1000) / 10));
   }
-  return out;
+  return { overall: out, each };
 }

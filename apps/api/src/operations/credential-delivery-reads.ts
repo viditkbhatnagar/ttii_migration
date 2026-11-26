@@ -81,6 +81,7 @@ export async function loadDeliverySettings(db: Db): Promise<DeliverySettingsData
   return {
     overdueDays: Number.isInteger(parsed.overdueDays) && parsed.overdueDays >= 1 ? parsed.overdueDays : DEFAULT_DELIVERY_SETTINGS.overdueDays,
     readyDays: Number.isInteger(parsed.readyDays) && parsed.readyDays >= 1 ? parsed.readyDays : DEFAULT_DELIVERY_SETTINGS.readyDays,
+    readyNotIssuedDays: Number.isInteger(parsed.readyNotIssuedDays) && parsed.readyNotIssuedDays >= 1 ? parsed.readyNotIssuedDays : DEFAULT_DELIVERY_SETTINGS.readyNotIssuedDays,
     centreModes: parsed.centreModes ?? {},
   };
 }

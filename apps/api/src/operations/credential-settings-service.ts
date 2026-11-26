@@ -33,6 +33,8 @@ export function isSettingCategory(value: unknown): value is SettingCategory {
 export interface ConfigRowView {
   id: number; category: string; name: string; offeringId: number | null; /** Rules/templates: the bound course (data.courseId, or a legacy offering row's course). */ courseId: number | null; version: number;
   effectiveFrom: string; active: boolean; data: unknown; updatedAt: string;
+  /** Grading schemes / hold reasons already used by an issued document / hold: deactivate instead of deleting. */
+  inUse?: boolean;
 }
 interface ConfigRow {
   id: number; category: string; name: string; offering_id: number | null; version: number; effective_from: Date | null;
@@ -54,7 +56,7 @@ function view(row: ConfigRow, courseOfOffering: ReadonlyMap<number, number> = ne
 /** The audit snapshot of a row (data parsed so before/after read as JSON). */
 const snapshot = (row: ConfigRow): ConfigRowView => view(row);
 
-export interface SeriesView { id: number; docType: string; prefix: string; year: number; padding: number; nextNumber: number; resetYearly: boolean; example: string }
+export interface SeriesView { id: number; docType: string; prefix: string; year: number; padding: number; nextNumber: number; resetYearly: boolean; example: string; /** A document of this type has been issued: the series cannot be deleted. */ inUse?: boolean }
 interface SeriesRow { id: number; doc_type: string; prefix: string; year: number; padding: number; next_number: number; reset_yearly: boolean }
 function seriesView(r: SeriesRow): SeriesView {
   return {
@@ -113,18 +115,23 @@ export class CredentialSettingsService {
 
   // ── Config rows (rules, templates, signatories, grading, hold reasons, couriers) ─
   async list(category: SettingCategory): Promise<{ ready: boolean; message: string; rows: ConfigRowView[] }> {
+    const usedIds = new Map<number, boolean>();
     const r = await this.guarded<ConfigRowView[]>([], async () => {
       const rows = (await this.prisma.credential_config.findMany({
         where: { category, deleted_at: null }, orderBy: [{ id: 'asc' }],
       })) as ConfigRow[];
       const courseOfOffering = await this.courseMapFor(rows);
+      if (category === 'grading' || category === 'hold_reason') {
+        const used = await Promise.all(rows.map((row) => this.isConfigInUse(category, row.name)));
+        rows.forEach((row, i) => { usedIds.set(row.id, used[i] ?? false); });
+      }
       if (category === 'grading') {
         return rows.map((row) => {
-          const v = view(row, courseOfOffering);
+          const v = { ...view(row, courseOfOffering), inUse: usedIds.get(row.id) === true };
           return { ...v, data: { ...(v.data as Record<string, unknown>), courseIds: gradingCourseIds(v.data as Record<string, unknown>, courseOfOffering) } };
         });
       }
-      if (category !== 'rule' && category !== 'template') return rows.map((row) => view(row));
+      if (category !== 'rule' && category !== 'template') return rows.map((row) => ({ ...view(row), ...(category === 'hold_reason' ? { inUse: usedIds.get(row.id) === true } : {}) }));
       const ttii = await ttiiCourseIds(this.prisma);
       return rows.map((row) => view(row, courseOfOffering))
         .filter((v) => (v.courseId === null ? category === 'template' : ttii.has(v.courseId)));
@@ -237,12 +244,36 @@ export class CredentialSettingsService {
     return done(existing ? 'New template version saved' : 'Saved', { id: created.id });
   }
 
+  /** A grading scheme is used once an issued document recorded its name; a hold reason once a hold row carries it. */
+  private async isConfigInUse(category: 'grading' | 'hold_reason', name: string): Promise<boolean> {
+    if (category === 'hold_reason') {
+      return !!(await this.prisma.credential_holds.findFirst({ where: { reason: name }, select: { id: true } }));
+    }
+    return !!(await this.prisma.credential_documents.findFirst({ where: { snapshot: { contains: `"gradingName":${JSON.stringify(name)}` } }, select: { id: true } }));
+  }
+
+  /** Highest number already issued for a series (document type + prefix + year), 0 when none. */
+  private async lastIssuedNumber(docType: string, prefix: string, year: number): Promise<number> {
+    const docs = await this.prisma.credential_documents.findMany({
+      where: { doc_type: docType, document_no: { startsWith: `${prefix}/${year}/` } }, select: { document_no: true },
+    });
+    let max = 0;
+    for (const d of docs) {
+      const m = /\/(\d+)(?:-R\d+)?$/.exec(d.document_no);
+      if (m) max = Math.max(max, Number(m[1]));
+    }
+    return max;
+  }
+
   async remove(actor: number | null, category: SettingCategory | 'number_series', id: number): Promise<Outcome> {
     return this.guardedWrite(async () => {
       if (!Number.isInteger(id) || id <= 0) return refuse('Choose a setting to delete.');
       if (category === 'number_series') {
         const row = (await this.prisma.credential_number_series.findUnique({ where: { id } })) as SeriesRow | null;
         if (!row) return refuse('That setting no longer exists. Refresh and try again.');
+        if (await this.prisma.credential_documents.findFirst({ where: { doc_type: row.doc_type }, select: { id: true } })) {
+          return refuse('This number series has been used by issued documents and cannot be deleted.');
+        }
         await this.prisma.credential_number_series.delete({ where: { id } });
         await this.audit(actor, 'Delete', SETTING_ENTITY.number_series, id, seriesView(row), null);
         return done('Deleted');
@@ -250,6 +281,9 @@ export class CredentialSettingsService {
       const row = (await this.prisma.credential_config.findFirst({ where: { id, category, deleted_at: null } })) as ConfigRow | null;
       if (!row) return refuse('That setting no longer exists. Refresh and try again.');
       if (category === 'rule' && row.is_active) return refuse('Active rule versions must be retained.');
+      if ((category === 'grading' || category === 'hold_reason') && await this.isConfigInUse(category, row.name)) {
+        return refuse(`${SETTING_ENTITY[category]} "${row.name}" has been used, so it cannot be deleted. Deactivate it instead.`);
+      }
       await this.prisma.credential_config.update({ where: { id }, data: { deleted_at: new Date(), deleted_by: actor, updated_at: new Date() } });
       await this.audit(actor, 'Delete', SETTING_ENTITY[category], id, snapshot(row), null);
       return done('Deleted');
@@ -260,7 +294,8 @@ export class CredentialSettingsService {
   async listSeries(): Promise<{ ready: boolean; message: string; rows: SeriesView[] }> {
     const r = await this.guarded<SeriesView[]>([], async () => {
       const rows = (await this.prisma.credential_number_series.findMany({ orderBy: { id: 'asc' } })) as SeriesRow[];
-      return rows.map(seriesView);
+      const used = new Set((await this.prisma.credential_documents.findMany({ distinct: ['doc_type'], select: { doc_type: true } })).map((d) => d.doc_type));
+      return rows.map((row) => ({ ...seriesView(row), inUse: used.has(row.doc_type) }));
     });
     return { ready: r.ready, message: r.message, rows: r.value };
   }
@@ -273,6 +308,10 @@ export class CredentialSettingsService {
       const id = Math.trunc(Number(raw.id ?? 0)) || 0;
       const clash = (await this.prisma.credential_number_series.findUnique({ where: { doc_type: s.docType } })) as SeriesRow | null;
       if (clash && clash.id !== id) return refuse('A number series already exists for this document type.');
+      const lastUsed = await this.lastIssuedNumber(s.docType, s.prefix, s.year);
+      if (s.nextNumber <= lastUsed) {
+        return refuse(`Number ${lastUsed} has already been issued for ${s.prefix}/${s.year}. Set the next number above ${lastUsed}.`);
+      }
       const nextNo = formatDocumentNo(s.prefix, s.year, s.nextNumber, s.padding);
       if (await this.prisma.credential_documents.findFirst({ where: { document_no: nextNo }, select: { id: true } })) {
         return refuse(`${nextNo} has already been issued. Set the next number above the last number used.`);

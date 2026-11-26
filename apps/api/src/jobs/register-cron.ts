@@ -5,6 +5,7 @@ import type { EmailProvider, StorageProvider } from '../integrations/contracts.j
 import { syncPendingTeamsArtifacts } from './teams-artifacts-sync.js';
 import { sendDueExamReminders } from './exam-reminders.js';
 import { AssessmentService } from '../assessment/assessment-service.js';
+import { sendReadyNotIssuedReminders } from '../operations/credential-ready-reminders.js';
 
 export interface CronJobsDeps {
   prisma: PrismaClient;
@@ -144,6 +145,48 @@ function registerExamAutoSubmitCron(app: FastifyInstance, deps: CronJobsDeps): v
   });
 }
 
+/**
+ * Credential Manager "Ready but not issued" admin reminders. Needs no optional integration, so it is
+ * registered before the Teams early-return. Idempotent: notices dedupe on learner + ready date.
+ */
+const CREDENTIAL_REMINDER_INTERVAL_MS = 6 * 60 * 60 * 1000;
+function registerCredentialReminderCron(app: FastifyInstance, deps: CronJobsDeps): void {
+  const startupDelayMs = (deps.startupDelayMs ?? DEFAULT_STARTUP_DELAY_MS) * 4;
+  let interval: NodeJS.Timeout | null = null;
+  let initialTimeout: NodeJS.Timeout | null = null;
+  let running = false;
+
+  const tick = async (): Promise<void> => {
+    if (running) return;
+    running = true;
+    try {
+      const result = await sendReadyNotIssuedReminders(deps.prisma);
+      if (result.notified > 0) app.log.info({ job: 'credential-ready-reminders', ...result }, 'Credential ready-not-issued reminders sent');
+    } catch (err) {
+      app.log.error({ job: 'credential-ready-reminders', err: err instanceof Error ? err.message : String(err) }, 'Credential reminder sweep threw unhandled error');
+    } finally {
+      running = false;
+    }
+  };
+
+  app.addHook('onReady', (done) => {
+    initialTimeout = setTimeout(() => {
+      void tick();
+      interval = setInterval(() => { void tick(); }, CREDENTIAL_REMINDER_INTERVAL_MS);
+    }, startupDelayMs);
+    app.log.info({ job: 'credential-ready-reminders', intervalMs: CREDENTIAL_REMINDER_INTERVAL_MS, startupDelayMs }, 'Credential reminders cron armed');
+    done();
+  });
+
+  app.addHook('onClose', (_instance, done) => {
+    if (initialTimeout) clearTimeout(initialTimeout);
+    if (interval) clearInterval(interval);
+    initialTimeout = null;
+    interval = null;
+    done();
+  });
+}
+
 const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
 const DEFAULT_STARTUP_DELAY_MS = 30 * 1000;
 /**
@@ -171,6 +214,7 @@ export function registerCronJobs(app: FastifyInstance, deps: CronJobsDeps): void
   // Same reason, and it must outlive every optional integration: this one writes
   // the marks a student is graded on.
   registerExamAutoSubmitCron(app, deps);
+  registerCredentialReminderCron(app, deps);
 
   if (!deps.teamsCreds.clientId || !deps.teamsCreds.clientSecret || !deps.teamsCreds.tenantId) {
     app.log.info({ job: 'teams-artifacts-sync' }, 'Cron skipped — Teams M365 credentials not configured');

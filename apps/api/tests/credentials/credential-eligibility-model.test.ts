@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 
 import {
   DEFAULT_GRADING, ISSUE_ERRORS, bindBatchRule, buildAcademic, daysSince, evaluateEligibility, isIssuedByDocs, issueGateError, pickCells,
-  type EligibilityInput, type ExamCell, type GateEnrolment, type RawLearnerFacts, type RuleRow,
+  type EligibilityInput, type ExamCell, type GateEnrolment, type RawLearnerFacts, type RuleRow, type SubjectRow,
 } from '../../src/operations/credential-eligibility-model.js';
 import type { RuleComponent, RuleData } from '../../src/operations/credential-types.js';
 
@@ -38,8 +38,11 @@ describe('Ready to Issue eligibility', () => {
   test('an issued certificate leaves the readiness statuses', () => expect(evaluateEligibility({ ...base, issued: true }, rule, TODAY).status).toBe('Issued'));
   test('a missing rule never silently qualifies', () => {
     const r = evaluateEligibility(base, undefined, TODAY);
-    expect(r.status).toBe('Not Eligible');
+    expect(r.status).toBe('Rule missing');
     expect(r.failure).toBe('No completion rule for this course yet');
+    expect(evaluateEligibility({ ...base, hasOverride: true }, undefined, TODAY).status).toBe('Rule missing');
+    expect(evaluateEligibility({ ...base, completionDate: '2027-01-01' }, undefined, TODAY).status).toBe('Rule missing');
+    expect(evaluateEligibility({ ...base, activeHolds: 1 }, undefined, TODAY).status).toBe('On Hold');
   });
   test('an override forces Ready, but a hold still beats it, and it skips the date check', () => {
     const failing = { ...base, values: {}, completionDate: '2027-01-01' };
@@ -154,3 +157,84 @@ describe('days waiting', () => {
     expect(daysSince('', '2026-11-12')).toBe(0);
   });
 });
+
+// ── CM-01: every subject, grading pass rule, theory/practical 0, per-assignment ──────────
+const subj = (title: string, total: number, over: Partial<SubjectRow> = {}): SubjectRow => ({
+  code: '', title, credits: null, internal: null, theory: total, practical: null, total, points: 0, grade: '', result: total >= 40 ? 'Pass' : 'Fail', ...over,
+});
+const examRule = (over: Partial<RuleComponent>): RuleRow => ({
+  ...rule, data: { ...selfPaced, components: [comp({ componentType: 'Exams', minimum: 40, theory: 0, practical: 0, examRequirement: 'All', ...over })] },
+});
+const juvairia = [
+  subj('Communicative English in Teaching', 0), subj('Child Psychology', 1.4), subj('A', 60), subj('B', 70), subj('C', 84.1),
+];
+const examInput = (subjects: SubjectRow[], overall: number, passRule: 'overall' | 'every_mandatory_subject' = 'every_mandatory_subject'): EligibilityInput => ({
+  ...base,
+  values: { Exams: overall },
+  context: { subjects },
+  academic: { subjects, result: passRule === 'overall' ? (overall >= 40 ? 'Pass' : 'Fail') : subjects.some((x) => x.result === 'Fail') ? 'Fail' : 'Pass' },
+  passRule,
+});
+
+describe('every-subject exam rule (QA CM-01)', () => {
+  test('two failed subjects with a 43.1% overall average is Not Eligible and names the subjects', () => {
+    const r = evaluateEligibility(examInput(juvairia, 43.1), examRule({}), TODAY);
+    expect(r.status).toBe('Not Eligible');
+    const exams = r.criteria.find((c) => c.label === 'Exams');
+    expect(exams?.met).toBe(false);
+    expect(exams?.actual).toMatch(/2 of 5 below: Communicative English in Teaching 0%, Child Psychology 1.4%/);
+    expect(r.failure).toContain('Exams \u2013 Communicative English in Teaching, Child Psychology');
+  });
+  test('Per subject behaves like All', () => {
+    expect(evaluateEligibility(examInput(juvairia, 43.1), examRule({ examRequirement: 'Per subject' }), TODAY).status).toBe('Not Eligible');
+  });
+  test('all subjects at or above the minimum is met', () => {
+    const ok = [subj('A', 40), subj('B', 72)];
+    const r = evaluateEligibility(examInput(ok, 56), examRule({}), TODAY);
+    expect(r.status).toBe('Ready');
+    expect(r.criteria[0]).toMatchObject({ met: true, required: 'Every subject 40%' });
+  });
+  test('Overall keeps the average behaviour (the grading rule still guards per-subject fails)', () => {
+    const r = evaluateEligibility(examInput(juvairia, 43.1, 'overall'), examRule({ examRequirement: 'Overall' }), TODAY);
+    expect(r.criteria.find((c) => c.label === 'Exams')).toMatchObject({ met: true, required: '40%', actual: '43.1%' });
+    expect(r.status).toBe('Ready');
+    expect(evaluateEligibility(examInput(juvairia, 38, 'overall'), examRule({ examRequirement: 'Overall' }), TODAY).status).toBe('Not Eligible');
+  });
+  test('the grading pass rule blocks a failed subject even when the rule\u2019s exam component is Overall', () => {
+    const r = evaluateEligibility(examInput(juvairia, 43.1, 'every_mandatory_subject'), examRule({ examRequirement: 'Overall' }), TODAY);
+    expect(r.status).toBe('Not Eligible');
+    expect(r.failure).toBe('Grading pass rule \u2013 Communicative English in Teaching, Child Psychology');
+  });
+  test('a Fail result never qualifies, and with the overall pass rule it says so', () => {
+    const r = evaluateEligibility(examInput([subj('A', 30)], 30, 'overall'), examRule({ examRequirement: 'Overall', minimum: 20 }), TODAY);
+    expect(r.status).toBe('Not Eligible');
+    expect(r.failure).toBe('Grading pass rule \u2013 overall result is Fail');
+  });
+  test('theory/practical 0 falls back to the minimum and never weakens it; a stated value can only tighten', () => {
+    const lowTheory = [subj('A', 45, { theory: 30 })];
+    expect(evaluateEligibility(examInput(lowTheory, 45, 'overall'), examRule({ theory: 0 }), TODAY).status).toBe('Not Eligible');
+    const practical = [subj('A', 60, { theory: 60, practical: 35 })];
+    expect(evaluateEligibility(examInput(practical, 60, 'overall'), examRule({ practical: 0 }), TODAY).status).toBe('Not Eligible');
+    expect(evaluateEligibility(examInput(practical, 60, 'overall'), examRule({ practical: 30 }), TODAY).status).toBe('Not Eligible');
+    const strict = [subj('A', 45, { theory: 45 })];
+    expect(evaluateEligibility(examInput(strict, 45, 'overall'), examRule({ theory: 50 }), TODAY).status).toBe('Not Eligible');
+    expect(evaluateEligibility(examInput(strict, 45, 'overall'), examRule({ theory: 0 }), TODAY).status).toBe('Ready');
+  });
+  test('assignments "Each": every assignment must meet the minimum when per-assignment data exists', () => {
+    const r = rule2({ componentType: 'Assignments', minimum: 50, thresholdMode: 'Each' });
+    const input = { ...base, values: { Assignments: 70 } };
+    const low = evaluateEligibility({ ...input, context: { assignmentPcts: [90, 40, 80] } }, r, TODAY);
+    expect(low.status).toBe('Not Eligible');
+    expect(low.criteria[0]?.actual).toBe('1 of 3 below: 40%');
+    expect(evaluateEligibility({ ...input, context: { assignmentPcts: [90, 55, 80] } }, r, TODAY).status).toBe('Ready');
+  });
+  test('assignments "Each" with only an overall figure keeps the overall check and says so', () => {
+    const r = rule2({ componentType: 'Assignments', minimum: 50, thresholdMode: 'Each' });
+    const out = evaluateEligibility({ ...base, values: { Assignments: 70 } }, r, TODAY);
+    expect(out.status).toBe('Ready');
+    expect(out.criteria[0]?.source).toMatch(/overall figure; per-assignment marks unavailable/);
+  });
+});
+function rule2(over: Partial<RuleComponent>): RuleRow {
+  return { ...rule, data: { ...selfPaced, components: [comp(over)] } };
+}

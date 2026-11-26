@@ -3,7 +3,7 @@ import { buildDashboard, type DashboardView } from './credential-dashboard.js';
 import { userNames, type Db } from './credential-delivery-reads.js';
 import { loadInsightsData, type InsightsData } from './credential-insights-data.js';
 import { buildReport, isReportKey, REPORT_KEYS, REPORT_TITLE, type AuditRow, type DateRange, type ReportKey, type ReportResult } from './credential-reports.js';
-import { NOT_SET_UP_MESSAGE, isMissingTable } from './credential-types.js';
+import { DEFAULT_DELIVERY_SETTINGS, NOT_SET_UP_MESSAGE, isMissingTable } from './credential-types.js';
 import type { Outcome } from './credential-delivery-service.js';
 
 // Credential Manager — Dashboard and Reports endpoints' service. Reads only.
@@ -75,6 +75,6 @@ export class CredentialInsightsService {
 
 function emptyData(now: Date): InsightsData {
   return {
-    now, settings: { overdueDays: 10, readyDays: 3, centreModes: {} }, docs: [], items: [], docEvents: [], scans: [], alerts: [], holds: [], ready: null, modes: new Map(),
+    now, settings: { ...DEFAULT_DELIVERY_SETTINGS }, docs: [], items: [], docEvents: [], scans: [], alerts: [], holds: [], ready: null, modes: new Map(),
   };
 }

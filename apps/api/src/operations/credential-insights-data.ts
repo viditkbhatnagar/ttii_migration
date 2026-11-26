@@ -34,6 +34,12 @@ export type ReadyProvider = () => Promise<ReadyCandidate[]>;
 let readyProvider: ReadyProvider | null = null;
 export function registerReadyProvider(provider: ReadyProvider | null): void { readyProvider = provider; }
 
+/** Courses whose learners have no completion rule (status "Rule missing"). */
+export interface RuleMissingCourse { course: string; learners: number }
+export type RuleMissingProvider = () => Promise<RuleMissingCourse[]>;
+let ruleMissingProvider: RuleMissingProvider | null = null;
+export function registerRuleMissingProvider(provider: RuleMissingProvider | null): void { ruleMissingProvider = provider; }
+
 export interface DocFact {
   id: number; enrolId: number; enrolmentNo: string; learner: string; courseId: number | null; course: string; batch: string;
   centreId: number | null; centre: string; docType: string; version: number; documentNo: string; verificationId: string;
@@ -63,6 +69,8 @@ export interface InsightsData {
   holds: HoldFact[];
   /** null = the eligibility module is not connected. */
   ready: ReadyCandidate[] | null;
+  /** Courses with no completion rule; absent when the eligibility module is not connected. */
+  ruleMissing?: RuleMissingCourse[];
   /** Resolved delivery mode per document id (centre override -> offering default -> digital). */
   modes: Map<number, DeliveryMode>;
 }
@@ -132,6 +140,7 @@ export async function loadInsightsData(db: Db = getPrismaClient(), now: Date = n
       courier: batch?.courier_id ? courierName.get(batch.courier_id) ?? '' : '', dispatchedAt: batch?.dispatched_at ?? null, deliveredAt: i.delivered_at,
     }];
   });
+  const [ready, ruleMissing] = await Promise.all([loadReady(), ruleMissingProvider ? ruleMissingProvider() : Promise.resolve(null)]);
   const docSet = new Set(docIds);
   const scans: ScanFact[] = rawScans
     .filter((s) => s.document_id === null || docSet.has(s.document_id))
@@ -143,7 +152,7 @@ export async function loadInsightsData(db: Db = getPrismaClient(), now: Date = n
     id: e.id, documentId: e.document_id, action: e.action, copyType: e.copy_type ?? '', reason: e.reason ?? '', beforeStatus: e.before_status ?? '',
     afterStatus: e.after_status ?? '', user: e.actor_user_id ? eventUsers.get(e.actor_user_id) ?? '' : 'System', at: e.created_at,
   }));
-  return { now, settings, docs, items, docEvents, scans, alerts, holds: await loadHolds(db), ready: await loadReady(), modes };
+  return { now, settings, docs, items, docEvents, scans, alerts, holds: await loadHolds(db), ready, ruleMissing: ruleMissing ?? [], modes };
 }
 
 async function loadReady(): Promise<ReadyCandidate[] | null> {

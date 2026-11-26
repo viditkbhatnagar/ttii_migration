@@ -1,5 +1,5 @@
 import {
-  BINARY_COMPONENTS, COMPONENT_TYPES, DELIVERY_MODES, DOC_TYPES, LEVELS, PRINT_FIELDS, RULE_PRESETS,
+  BINARY_COMPONENTS, COMPONENT_TYPES, DEFAULT_DELIVERY_SETTINGS, DELIVERY_MODES, DOC_TYPES, LEVELS, PRINT_FIELDS, RULE_PRESETS,
   type ComponentType, type CourierData, type DeliveryMode, type DeliverySettingsData, type DocType, type GradeBand,
   type GradingData, type RuleComponent, type RuleData, type RulePreset, type SignatoryData, type TemplateData,
 } from './credential-types.js';
@@ -253,12 +253,15 @@ export function parseDeliverySettings(raw: Raw): Parsed<DeliverySettingsData> {
   const readyDays = num(raw.ready_days ?? raw.readyDays);
   if (!Number.isInteger(overdueDays) || overdueDays < 1 || overdueDays > 365) return fail('Overdue days must be a whole number from 1 to 365.');
   if (!Number.isInteger(readyDays) || readyDays < 1 || readyDays > 365) return fail('Ready-waiting days must be a whole number from 1 to 365.');
+  const rawNotIssued = raw.ready_not_issued_days ?? raw.readyNotIssuedDays;
+  const readyNotIssuedDays = rawNotIssued === undefined || rawNotIssued === null || rawNotIssued === '' ? DEFAULT_DELIVERY_SETTINGS.readyNotIssuedDays : num(rawNotIssued);
+  if (!Number.isInteger(readyNotIssuedDays) || readyNotIssuedDays < 1 || readyNotIssuedDays > 365) return fail('Ready-but-not-issued days must be a whole number from 1 to 365.');
   const centreModes: Record<string, DeliveryMode> = {};
   for (const [centre, mode] of Object.entries(obj(raw.centre_modes ?? raw.centreModes))) {
     const m = inList(DELIVERY_MODES, mode);
     if (/^\d{1,10}$/.test(centre) && m) centreModes[centre] = m;
   }
-  return ok({ overdueDays, readyDays, centreModes });
+  return ok({ overdueDays, readyDays, readyNotIssuedDays, centreModes });
 }
 
 export function isDeliveryMode(value: unknown): value is DeliveryMode {

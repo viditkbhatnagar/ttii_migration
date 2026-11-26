@@ -85,6 +85,7 @@ export function registerCredentialIssueRoutes(app: FastifyInstance, deps: Creden
   app.post('/admin/credentials/ready/place_hold', access, handle((p, a) => eligibility.placeHold(a, intOf(p.enrol_id), textOf(p.reason), textOf(p.remarks))));
   app.post('/admin/credentials/ready/release_hold', access, handle((p, a) => eligibility.releaseHold(a, intOf(p.enrol_id), textOf(p.reason), textOf(p.remarks))));
   app.post('/admin/credentials/ready/override', overrideGuard, handle((p, a) => eligibility.override(a, intOf(p.enrol_id), textOf(p.reason), textOf(p.remarks))));
+  app.get('/admin/credentials/ready/issue-readiness', access, handle(() => issue.issueReadiness()));
   app.post('/admin/credentials/ready/issue', access, handle((p, a) => issue.issue(a, intList(p.enrol_ids), strList(p.doc_types))));
 
   // ── Issued ────────────────────────────────────────────────────────────────

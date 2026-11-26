@@ -68,6 +68,15 @@ export interface Criterion {
   mandatory: boolean;
   /** "Academic record", "Awaiting result" or "Not tracked in the LMS yet". */
   source: string;
+  /** What falls short, e.g. the subjects below the minimum; shown in the failure text. */
+  shortfall?: string;
+}
+
+/** Per-subject / per-assignment facts a criterion can be judged on (beyond the overall value). */
+export interface CriteriaContext {
+  subjects?: readonly SubjectRow[];
+  /** Per-assignment percentages (0-100); absent when the LMS only has an overall figure. */
+  assignmentPcts?: readonly number[] | undefined;
 }
 
 /** Components with no LMS data behind them (brief → Real-data decisions). */
@@ -77,13 +86,33 @@ export function criterionKey(c: Pick<RuleComponent, 'componentType' | 'subject'>
   return c.subject ? `${c.componentType}:${c.subject}` : c.componentType;
 }
 
-export function evaluateCriteria(components: readonly RuleComponent[], values: ValueMap): Criterion[] {
+const fmtPct = (n: number): string => `${Math.round(n * 10) / 10}%`;
+
+/** Exams (All / Per subject): every subject must reach the minimum; 0 theory/practical = "use the component minimum". */
+function evaluateEachSubject(c: RuleComponent, subjects: readonly SubjectRow[]): { met: boolean; actual: string; shortfall: string } {
+  const theoryMin = c.theory > 0 ? Math.max(c.theory, c.minimum) : c.minimum;
+  const practicalMin = c.practical > 0 ? Math.max(c.practical, c.minimum) : c.minimum;
+  const short = subjects.filter((s) =>
+    s.total < c.minimum
+    || (s.theory !== null && s.theory < theoryMin)
+    || (s.practical !== null && s.practical < practicalMin));
+  if (short.length === 0) {
+    return { met: true, actual: `All ${subjects.length} subject${subjects.length === 1 ? '' : 's'} at or above ${fmtPct(c.minimum)}`, shortfall: '' };
+  }
+  return {
+    met: false,
+    actual: `${short.length} of ${subjects.length} below: ${short.map((s) => `${s.title} ${fmtPct(s.total)}`).join(', ')}`,
+    shortfall: short.map((s) => s.title).join(', '),
+  };
+}
+
+export function evaluateCriteria(components: readonly RuleComponent[], values: ValueMap, ctx: CriteriaContext = {}): Criterion[] {
   return components.map((c, index) => {
     const key = criterionKey(c);
     const actual = values[key] ?? (c.subject ? values[`${c.componentType}:${c.subject.toLowerCase()}`] : undefined);
     const binary = BINARY_COMPONENTS.includes(c.componentType);
     const untracked = UNTRACKED_COMPONENTS.includes(c.componentType);
-    return {
+    const base: Criterion = {
       id: `${index}:${key}`,
       label: c.subject ? `${c.componentType} · ${c.subject}` : c.componentType,
       required: binary ? 'Yes' : `${c.minimum}%`,
@@ -92,6 +121,24 @@ export function evaluateCriteria(components: readonly RuleComponent[], values: V
       mandatory: c.mandatory,
       source: actual !== undefined ? 'Academic record' : untracked ? 'Not tracked in the LMS yet' : 'Awaiting result',
     };
+    if (!c.subject && c.componentType === 'Exams' && c.examRequirement !== 'Overall' && ctx.subjects && ctx.subjects.length > 0) {
+      const each = evaluateEachSubject(c, ctx.subjects);
+      return { ...base, required: `Every subject ${c.minimum}%`, actual: each.actual, met: each.met, shortfall: each.shortfall };
+    }
+    if (!c.subject && c.componentType === 'Assignments' && c.thresholdMode === 'Each' && typeof actual === 'number') {
+      if (ctx.assignmentPcts && ctx.assignmentPcts.length > 0) {
+        const low = ctx.assignmentPcts.filter((p) => p < c.minimum);
+        return {
+          ...base,
+          required: `Each assignment ${c.minimum}%`,
+          actual: low.length === 0 ? `All ${ctx.assignmentPcts.length} at or above ${fmtPct(c.minimum)}` : `${low.length} of ${ctx.assignmentPcts.length} below: ${low.map(fmtPct).join(', ')}`,
+          met: low.length === 0,
+          shortfall: low.length === 0 ? '' : `${low.length} assignment${low.length === 1 ? '' : 's'} below ${c.minimum}%`,
+        };
+      }
+      return { ...base, source: 'Academic record (overall figure; per-assignment marks unavailable)' };
+    }
+    return base;
   });
 }
 
@@ -104,6 +151,12 @@ export interface EligibilityInput {
   /** YYYY-MM-DD, '' when unknown. */
   completionDate: string;
   values: ValueMap;
+  /** Per-subject / per-assignment facts, for the "every subject" checks. */
+  context?: CriteriaContext;
+  /** The marksheet outcome under the course's grading scheme. */
+  academic?: Pick<Academic, 'result' | 'subjects'>;
+  /** The scheme's pass rule, for the failure wording. */
+  passRule?: GradingData['passRule'];
 }
 
 export interface EligibilityResult {
@@ -113,28 +166,51 @@ export interface EligibilityResult {
   failure: string;
 }
 
-/** The state machine of spec §2.12. */
+/** A failed subject (or overall result) under the grading scheme blocks eligibility whatever the rule's exam component says. */
+function gradingBlock(input: EligibilityInput): Criterion | null {
+  const academic = input.academic;
+  if (!academic || academic.result !== 'Fail') return null;
+  const failed = academic.subjects.filter((s) => s.result === 'Fail').map((s) => s.title);
+  const perSubject = input.passRule !== undefined && input.passRule !== 'overall';
+  const detail = perSubject && failed.length > 0 ? failed.join(', ') : 'overall result is Fail';
+  return {
+    id: 'grading:pass-rule',
+    label: 'Grading pass rule',
+    required: perSubject ? 'Every subject passed' : 'Overall pass',
+    actual: perSubject && failed.length > 0 ? `${failed.length} failed: ${failed.join(', ')}` : 'Fail',
+    met: false,
+    mandatory: true,
+    source: 'Academic record',
+    shortfall: detail,
+  };
+}
+
+/** The state machine of spec §2.12. A course with no rule is "Rule missing", never issuable. */
 export function evaluateEligibility(input: EligibilityInput, rule: RuleRow | undefined, today: string): EligibilityResult {
-  const criteria = evaluateCriteria(rule?.data.components ?? [], input.values);
-  const met = !!rule && criteria.length > 0 && criteria.filter((c) => c.mandatory).every((c) => c.met);
+  const ruleCriteria = evaluateCriteria(rule?.data.components ?? [], input.values, input.context);
+  const block = rule ? gradingBlock(input) : null;
+  const criteria = block ? [...ruleCriteria, block] : ruleCriteria;
+  const met = !!rule && ruleCriteria.length > 0 && criteria.filter((c) => c.mandatory).every((c) => c.met);
   const status: EligibilityStatus = input.issued
     ? 'Issued'
     : input.activeHolds > 0
       ? 'On Hold'
-      : input.hasOverride
-        ? 'Ready'
-        : input.completionDate !== '' && input.completionDate > today
-          ? 'In Progress'
-          : met
-            ? 'Ready'
-            : 'Not Eligible';
+      : !rule
+        ? 'Rule missing'
+        : input.hasOverride
+          ? 'Ready'
+          : input.completionDate !== '' && input.completionDate > today
+            ? 'In Progress'
+            : met
+              ? 'Ready'
+              : 'Not Eligible';
   return {
     status,
     criteria,
     percent: criteria.length ? Math.round((criteria.filter((c) => c.met).length / criteria.length) * 100) : 0,
     failure: !rule
       ? 'No completion rule for this course yet'
-      : criteria.filter((c) => c.mandatory && !c.met).map((c) => c.label).join(', '),
+      : criteria.filter((c) => c.mandatory && !c.met).map((c) => (c.shortfall ? `${c.label} – ${c.shortfall}` : c.label)).join('; '),
   };
 }
 
@@ -160,6 +236,8 @@ export interface RawLearnerFacts {
   examsIncluded: number;
   examsPublished: number;
   assignmentsPct: number | null;
+  /** Each required assignment's percentage (0-100), when the LMS has them. */
+  assignmentPcts?: number[] | undefined;
   attendancePct: number | null;
   progressPct: number | null;
   feesCleared: boolean | null;
@@ -190,6 +268,8 @@ export interface Academic {
   /** Overall result of the marksheet. */
   result: 'Pass' | 'Fail' | '';
   gradingName: string;
+  /** Per-assignment percentages carried from the facts (for the "Each" threshold). */
+  assignmentPcts?: number[] | undefined;
   /** The CGPA's scale (the grading scheme's scaleMax), printed as "8.5/10". */
   cgpaScale?: number;
 }
@@ -297,6 +377,7 @@ export function buildAcademic(
     grade: subjects.length > 0 ? overallGrade(round2(cgpaNum), grading.bands) : '',
     result,
     gradingName: opts.gradingName ?? DEFAULT_GRADING_NAME,
+    assignmentPcts: facts.assignmentPcts,
     cgpaScale: grading.scaleMax,
   };
 }

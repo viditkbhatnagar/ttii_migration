@@ -74,7 +74,7 @@ export interface ReadyRow {
 
 export interface ReadyList {
   rows: ReadyRow[];
-  counts: Record<'Ready' | 'On Hold' | 'Not Eligible' | 'In Progress', number>;
+  counts: Record<'Ready' | 'On Hold' | 'Not Eligible' | 'In Progress' | 'Rule missing', number>;
   readyDays: number;
   holdReasons: string[];
 }
@@ -146,7 +146,8 @@ export class CredentialEligibilityService {
       const state = states.find((s) => s.enrol_id === candidate.enrolId);
       const ownDocs = docs.filter((d) => d.enrol_id === candidate.enrolId).map((d) => ({ docType: d.doc_type, status: d.status, id: d.id }));
       const result = evaluateEligibility(
-        { issued: isIssuedByDocs(ownDocs), activeHolds: own.length, hasOverride: !!state?.override_at, completionDate: candidate.completionDate, values: academic.values },
+        { issued: isIssuedByDocs(ownDocs), activeHolds: own.length, hasOverride: !!state?.override_at, completionDate: candidate.completionDate, values: academic.values,
+          context: { subjects: academic.subjects, assignmentPcts: academic.assignmentPcts }, academic: { result: academic.result, subjects: academic.subjects }, passRule: (grading?.data ?? DEFAULT_GRADING).passRule },
         rule, today,
       );
       return {
@@ -197,7 +198,7 @@ export class CredentialEligibilityService {
     return guarded(async () => {
       const [evaluated, holdReasons, readyDays] = await Promise.all([this.evaluate(), this.holdReasons(), this.readyDays()]);
       const rows = evaluated.filter((e) => e.status !== 'Issued').map((e) => this.toRow(e));
-      const counts = { Ready: 0, 'On Hold': 0, 'Not Eligible': 0, 'In Progress': 0 };
+      const counts = { Ready: 0, 'On Hold': 0, 'Not Eligible': 0, 'In Progress': 0, 'Rule missing': 0 };
       for (const r of rows) if (r.status !== 'Issued') counts[r.status] += 1;
       return ok({ rows, counts, readyDays, holdReasons });
     });

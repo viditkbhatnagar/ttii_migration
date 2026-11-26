@@ -18,7 +18,7 @@ export type DocumentStatus = 'valid' | 'revoked' | 'superseded';
 export type DocumentAction = 'Issue' | 'Download' | 'Print' | 'Duplicate' | 'Revoke' | 'Restore' | 'Resend' | 'Correction';
 
 /** Computed per enrolment, never stored. */
-export type EligibilityStatus = 'Ready' | 'On Hold' | 'Not Eligible' | 'In Progress' | 'Issued';
+export type EligibilityStatus = 'Ready' | 'On Hold' | 'Not Eligible' | 'In Progress' | 'Rule missing' | 'Issued';
 
 export const DELIVERY_MODES = ['digital', 'via_centre', 'courier_learner', 'office_collection'] as const;
 export type DeliveryMode = typeof DELIVERY_MODES[number];
@@ -121,11 +121,13 @@ export interface CourierData { trackingUrlPattern: string }
 export interface DeliverySettingsData {
   overdueDays: number;
   readyDays: number;
+  /** A learner who has been Ready (eligible, not issued) longer than this many days raises an admin notice. */
+  readyNotIssuedDays: number;
   /** centre id (string key) → delivery mode override. */
   centreModes: Record<string, DeliveryMode>;
 }
 
-export const DEFAULT_DELIVERY_SETTINGS: DeliverySettingsData = { overdueDays: 10, readyDays: 3, centreModes: {} };
+export const DEFAULT_DELIVERY_SETTINGS: DeliverySettingsData = { overdueDays: 10, readyDays: 3, readyNotIssuedDays: 7, centreModes: {} };
 
 /** Parse credential_config.data; never throws. */
 export function parseConfigData<T>(raw: string | null | undefined, fallback: T): T {
