@@ -39,6 +39,8 @@ export interface ReadyRow {
   heldSince: string;
   hasOverride: boolean;
   issuedTypes: string[];
+  /** enrol.enrollment_status (Dropout / On Hold come from the student's enrolment, not a credential hold). */
+  enrolmentStatus?: string;
 }
 
 export interface ReadyList {

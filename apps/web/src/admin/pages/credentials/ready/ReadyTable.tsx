@@ -11,6 +11,12 @@ import type { IssueReadinessRow, ReadyRow } from '../credential-issue-types.js';
 import { centreLabel, generateBlockReason, type DocChoice, type ReadySortKey } from './ready-model.js';
 import type { EligibilityStatus } from '../credential-issue-types.js';
 
+const ENROLMENT_ON_HOLD_LABEL = 'Enrolment on hold';
+/** Dropout / On Hold on the student's enrolment (Naji 2026-11-27): no hold release or override from here. */
+const enrolmentBlocked = (r: { enrolmentStatus?: string | undefined }): boolean =>
+  /^\s*(drop\s*-?\s*out|dropped|on\s*-?\s*hold\s*$)/i.test(r.enrolmentStatus ?? '');
+
+
 export interface ReadyTableProps {
   rows: ReadyRow[];
   stage: EligibilityStatus;
@@ -115,10 +121,13 @@ export function ReadyTable(p: ReadyTableProps) {
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem onClick={() => p.onView(r)}>View criteria</DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => p.onHold(r, r.status === 'On Hold' ? 'release' : 'place')}>
-                    {r.status === 'On Hold' ? 'Release hold' : 'Place hold'}
-                  </DropdownMenuItem>
-                  {p.canOverride && r.status !== 'Ready' ? (
+                  {/* An enrolment-level hold or dropout is changed on the student's enrolment, not here. */}
+                  {enrolmentBlocked(r) && !r.holdReason.split(', ').some((x) => x && x !== ENROLMENT_ON_HOLD_LABEL) ? null : (
+                    <DropdownMenuItem onClick={() => p.onHold(r, r.status === 'On Hold' ? 'release' : 'place')}>
+                      {r.status === 'On Hold' ? 'Release hold' : 'Place hold'}
+                    </DropdownMenuItem>
+                  )}
+                  {p.canOverride && r.status !== 'Ready' && !enrolmentBlocked(r) ? (
                     <DropdownMenuItem onClick={() => p.onOverride(r)}>Manual override to Ready</DropdownMenuItem>
                   ) : null}
                   <DropdownMenuSeparator />

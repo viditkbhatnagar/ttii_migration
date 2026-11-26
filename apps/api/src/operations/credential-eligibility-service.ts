@@ -5,7 +5,7 @@ import { loadCandidates, type CandidateFilter, type LmsCandidate } from './crede
 import { boundCourseId, gradingCourseIds, loadCourseOfOffering } from './credential-scope.js';
 import {
   DEFAULT_GRADING, DEFAULT_GRADING_NAME, bindBatchRule, buildAcademic, daysSince, evaluateEligibility, isIssuedByDocs,
-  type Academic, type Criterion, type RuleRow,
+  ENROLMENT_ON_HOLD, isOnHoldEnrolment, type Academic, type Criterion, type RuleRow,
 } from './credential-eligibility-model.js';
 import { fail, guarded, isoOf, istToday, notify, ok, userNames, ymdOf, type Outcome } from './credential-common.js';
 import {
@@ -70,6 +70,8 @@ export interface ReadyRow {
   heldSince: string;
   hasOverride: boolean;
   issuedTypes: string[];
+  /** enrol.enrollment_status; '' when not set. */
+  enrolmentStatus: string;
 }
 
 export interface ReadyList {
@@ -147,7 +149,8 @@ export class CredentialEligibilityService {
       const ownDocs = docs.filter((d) => d.enrol_id === candidate.enrolId).map((d) => ({ docType: d.doc_type, status: d.status, id: d.id }));
       const result = evaluateEligibility(
         { issued: isIssuedByDocs(ownDocs), activeHolds: own.length, hasOverride: !!state?.override_at, completionDate: candidate.completionDate, values: academic.values,
-          context: { subjects: academic.subjects, assignmentPcts: academic.assignmentPcts }, academic: { result: academic.result, subjects: academic.subjects }, passRule: (grading?.data ?? DEFAULT_GRADING).passRule },
+          context: { subjects: academic.subjects, assignmentPcts: academic.assignmentPcts }, academic: { result: academic.result, subjects: academic.subjects }, passRule: (grading?.data ?? DEFAULT_GRADING).passRule,
+          enrolmentStatus: candidate.enrolmentStatus ?? null },
         rule, today,
       );
       return {
@@ -170,8 +173,10 @@ export class CredentialEligibilityService {
       batch: c.offeringTitle, centre: c.centre, centreId: c.centreId, completionDate: c.completionDate, examSession: c.examSession,
       status: e.status, percent: e.percent, failure: e.failure, cgpa: e.academic.cgpa, grade: e.academic.grade, daysWaiting: e.daysWaiting,
       nameConfirmed: e.printedName !== '' && e.address !== '', printedName: e.printedName, address: e.address,
-      holdReason: e.activeHolds.map((h) => h.reason).join(', '), heldSince: hold?.placedAt ?? '', hasOverride: e.hasOverride,
+      holdReason: e.activeHolds.map((h) => h.reason).join(', ') || (isOnHoldEnrolment(c.enrolmentStatus) ? ENROLMENT_ON_HOLD : ''),
+      heldSince: hold?.placedAt ?? '', hasOverride: e.hasOverride,
       issuedTypes: e.docs.map((d) => d.docType),
+      enrolmentStatus: c.enrolmentStatus ?? '',
     };
   }
 

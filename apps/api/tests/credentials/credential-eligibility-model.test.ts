@@ -34,6 +34,26 @@ describe('Ready to Issue eligibility', () => {
     expect(r.failure).toBe('Fees cleared');
   });
   test('met criteria with an active hold is On Hold', () => expect(evaluateEligibility({ ...base, activeHolds: 1 }, rule, TODAY).status).toBe('On Hold'));
+  test('a Dropout enrolment is never eligible, even with criteria met or an override', () => {
+    // Naji 2026-11-27.
+    for (const status of ['Dropout', 'dropout', 'Drop out', 'Dropped']) {
+      const r = evaluateEligibility({ ...base, enrolmentStatus: status }, rule, TODAY);
+      expect(r.status).toBe('Not Eligible');
+      expect(r.failure).toBe('Enrolment status is Dropout');
+    }
+    expect(evaluateEligibility({ ...base, enrolmentStatus: 'Dropout', hasOverride: true }, rule, TODAY).status).toBe('Not Eligible');
+    expect(evaluateEligibility({ ...base, enrolmentStatus: 'Dropout' }, undefined, TODAY).status).toBe('Not Eligible');
+    expect(evaluateEligibility({ ...base, enrolmentStatus: 'Dropout', issued: true }, rule, TODAY).status).toBe('Issued');
+  });
+  test('an On Hold enrolment shows On Hold until its status changes', () => {
+    const r = evaluateEligibility({ ...base, enrolmentStatus: 'On Hold' }, rule, TODAY);
+    expect(r.status).toBe('On Hold');
+    expect(r.failure).toBe('Enrolment on hold');
+    expect(evaluateEligibility({ ...base, enrolmentStatus: 'on-hold', hasOverride: true }, rule, TODAY).status).toBe('On Hold');
+    for (const status of ['Active', 'Completed', '', null, undefined]) {
+      expect(evaluateEligibility({ ...base, enrolmentStatus: status }, rule, TODAY).status).toBe('Ready');
+    }
+  });
   test('a released hold no longer blocks readiness', () => expect(evaluateEligibility({ ...base, activeHolds: 0 }, rule, TODAY).status).toBe('Ready'));
   test('an issued certificate leaves the readiness statuses', () => expect(evaluateEligibility({ ...base, issued: true }, rule, TODAY).status).toBe('Issued'));
   test('a missing rule never silently qualifies', () => {

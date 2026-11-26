@@ -46,6 +46,8 @@ export interface LmsCandidate {
   examSession: string;
   centreId: number | null;
   centre: string;
+  /** enrol.enrollment_status (Dropout is never eligible; On Hold shows On Hold). */
+  enrolmentStatus?: string;
   /** Printed on the TTII marksheet design (2026-11-20); empty when the LMS has no value. */
   profile?: LearnerProfile;
   facts: RawLearnerFacts;
@@ -134,7 +136,7 @@ export async function loadCandidates(
   const userById = new Map(users.map((u) => [u.id, u]));
   const enrols = await prisma.enrol.findMany({
     where: { deleted_at: null, user_id: { in: users.map((u) => u.id) }, course_id: { not: null }, ...(filter.enrolIds ? { id: { in: filter.enrolIds } } : {}) },
-    select: { id: true, user_id: true, course_id: true, enrollment_id: true, created_at: true },
+    select: { id: true, user_id: true, course_id: true, enrollment_id: true, created_at: true, enrollment_status: true },
     orderBy: { id: 'asc' },
   });
 
@@ -197,6 +199,7 @@ export async function loadCandidates(
       enrolId: enrol.id,
       userId: user.id,
       enrolmentNo: (enrol.enrollment_id ?? '').trim() || `ENR-${enrol.id}`,
+      enrolmentStatus: (enrol.enrollment_status ?? '').trim(),
       learnerName: (user.name ?? '').trim(),
       email: ((user.user_email ?? '').trim() || (user.email ?? '').trim()),
       offeringId: offering?.id ?? null,

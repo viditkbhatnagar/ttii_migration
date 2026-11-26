@@ -157,7 +157,15 @@ export interface EligibilityInput {
   academic?: Pick<Academic, 'result' | 'subjects'>;
   /** The scheme's pass rule, for the failure wording. */
   passRule?: GradingData['passRule'];
+  /** enrol.enrollment_status (Active, Completed, On Hold, Dropout, …). */
+  enrolmentStatus?: string | null;
 }
+
+/** Naji 2026-11-27: a Dropout enrolment is never eligible; an On Hold enrolment shows On Hold. */
+export const isDropoutEnrolment = (status: string | null | undefined): boolean => /^\s*(drop\s*-?\s*out|dropped)/i.test(status ?? '');
+export const isOnHoldEnrolment = (status: string | null | undefined): boolean => /^\s*on\s*-?\s*hold\s*$/i.test(status ?? '');
+export const DROPOUT_FAILURE = 'Enrolment status is Dropout';
+export const ENROLMENT_ON_HOLD = 'Enrolment on hold';
 
 export interface EligibilityResult {
   status: EligibilityStatus;
@@ -191,9 +199,13 @@ export function evaluateEligibility(input: EligibilityInput, rule: RuleRow | und
   const block = rule ? gradingBlock(input) : null;
   const criteria = block ? [...ruleCriteria, block] : ruleCriteria;
   const met = !!rule && ruleCriteria.length > 0 && criteria.filter((c) => c.mandatory).every((c) => c.met);
+  const dropout = isDropoutEnrolment(input.enrolmentStatus);
+  const enrolmentOnHold = isOnHoldEnrolment(input.enrolmentStatus);
   const status: EligibilityStatus = input.issued
     ? 'Issued'
-    : input.activeHolds > 0
+    : dropout
+      ? 'Not Eligible'
+      : input.activeHolds > 0 || enrolmentOnHold
       ? 'On Hold'
       : !rule
         ? 'Rule missing'
@@ -208,7 +220,11 @@ export function evaluateEligibility(input: EligibilityInput, rule: RuleRow | und
     status,
     criteria,
     percent: criteria.length ? Math.round((criteria.filter((c) => c.met).length / criteria.length) * 100) : 0,
-    failure: !rule
+    failure: dropout
+      ? DROPOUT_FAILURE
+      : enrolmentOnHold && input.activeHolds === 0
+      ? ENROLMENT_ON_HOLD
+      : !rule
       ? 'No completion rule for this course yet'
       : criteria.filter((c) => c.mandatory && !c.met).map((c) => (c.shortfall ? `${c.label} – ${c.shortfall}` : c.label)).join('; '),
   };
