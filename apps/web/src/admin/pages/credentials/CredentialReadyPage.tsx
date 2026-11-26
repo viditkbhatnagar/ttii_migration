@@ -1,6 +1,6 @@
 import { ShieldOff } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Download, FileCheck2, Hourglass, PauseCircle, Search, XCircle } from 'lucide-react';
+import { CheckCircle2, Download, FileCheck2, FileWarning, Hourglass, PauseCircle, Search, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -19,7 +19,7 @@ import { CriteriaSheet } from './ready/CriteriaSheet.js';
 import { HoldDialog, IssueDialog, type HoldKind } from './ready/ReadyDialogs.js';
 import { ReadyTable } from './ready/ReadyTable.js';
 import {
-  EMPTY_READY_FILTERS, STAGES, STAGE_TONE, filterReady, readyExportRows, sortValue, stageCounts,
+  EMPTY_READY_FILTERS, STAGES, STAGE_TONE, centreLabel, filterReady, generateBlockReason, readyExportRows, sortValue, stageCounts,
   type DocChoice, type ReadyFilters, type ReadySortKey,
 } from './ready/ready-model.js';
 
@@ -27,7 +27,16 @@ import {
 // evaluated server-side; this page filters, sorts and pages the returned rows.
 
 const PAGE_SIZE = 10;
-const STAGE_ICON = { Ready: CheckCircle2, 'On Hold': PauseCircle, 'Not Eligible': XCircle, 'In Progress': Hourglass } as const;
+const STAGE_ICON = { Ready: CheckCircle2, 'On Hold': PauseCircle, 'Not Eligible': XCircle, 'In Progress': Hourglass, 'Rule missing': FileWarning } as const;
+const SORT_KEYS: readonly ReadySortKey[] = ['learner', 'course', 'batch', 'centre', 'completionDate', 'percent', 'daysWaiting', 'holdReason', 'heldSince'];
+
+/** Initial tab and sort from the URL (the dashboard links here with ?stage=Ready&sort=daysWaiting&dir=desc). */
+function initialView(): { stage: EligibilityStatus; sort: { key: ReadySortKey; dir: 'asc' | 'desc' } } {
+  const q = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
+  const stage = STAGES.find((s) => s === q.get('stage')) ?? 'Ready';
+  const key = SORT_KEYS.find((k) => k === q.get('sort'));
+  return { stage, sort: key ? { key, dir: q.get('dir') === 'desc' ? 'desc' : 'asc' } : { key: 'completionDate', dir: 'asc' } };
+}
 
 export default function CredentialReadyPage(props: AdminPageProps) {
   const grants = useCredentialGrants(props.api, props.session.token);
@@ -39,9 +48,12 @@ export default function CredentialReadyPage(props: AdminPageProps) {
 function ReadyContent({ api, session, grants }: AdminPageProps & { grants: CredentialGrants }) {
   const token = session.token;
   const { data, loading, error, reload } = useAdminPageData(() => api.credentialReadyIndex(token), [api, token]);
-  const [stage, setStage] = useState<EligibilityStatus>('Ready');
+  const [initial] = useState(initialView);
+  const readinessData = useAdminPageData(() => api.credentialIssueReadiness(token), [api, token]);
+  const readiness = readinessData.data?.ok ? readinessData.data.data?.rows ?? [] : [];
+  const [stage, setStage] = useState<EligibilityStatus>(initial.stage);
   const [filters, setFilters] = useState<ReadyFilters>(EMPTY_READY_FILTERS);
-  const [sort, setSort] = useState<{ key: ReadySortKey; dir: 'asc' | 'desc' }>({ key: 'completionDate', dir: 'asc' });
+  const [sort, setSort] = useState<{ key: ReadySortKey; dir: 'asc' | 'desc' }>(initial.sort);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [criteriaRow, setCriteriaRow] = useState<ReadyRow | null>(null);
@@ -57,7 +69,7 @@ function ReadyContent({ api, session, grants }: AdminPageProps & { grants: Crede
   useEffect(() => { if (page > paged.pages) setPage(paged.pages); }, [page, paged.pages]);
 
   const options = useMemo(() => ({
-    course: distinct(rows.map((r) => r.course)), batch: distinct(rows.map((r) => r.batch)), centre: distinct(rows.map((r) => r.centre)),
+    course: distinct(rows.map((r) => r.course)), batch: distinct(rows.map((r) => r.batch)), centre: distinct(rows.map((r) => centreLabel(r.centre))),
     exam: distinct(rows.map((r) => r.examSession)), hold: distinct(rows.filter((r) => r.status === 'On Hold').map((r) => r.holdReason)),
   }), [rows]);
 
@@ -72,6 +84,9 @@ function ReadyContent({ api, session, grants }: AdminPageProps & { grants: Crede
     return next;
   });
   const toggleOne = (id: number, on: boolean) => setSelected((prev) => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next; });
+  // Bulk generate is blocked only when no document type could be printed for the selection.
+  const bulkBlock = (['certificate', 'marksheet', 'provisional'] as const).map((c) => generateBlockReason(c, selectedRows, readiness)).every((r) => r !== '')
+    ? generateBlockReason('certificate', selectedRows, readiness) : '';
   const exportRows = (picked: ReadyRow[]) => downloadCsv('ready-to-issue.csv', toCsv(readyExportRows(picked)));
   const done = () => { setHold(null); setIssue(null); setSelected(new Set()); reload(); };
   const hasFilters = JSON.stringify(filters) !== JSON.stringify(EMPTY_READY_FILTERS);
@@ -83,7 +98,7 @@ function ReadyContent({ api, session, grants }: AdminPageProps & { grants: Crede
   return (
     <div className="grid gap-6">
       <PageTitle title="Ready to Issue" subtitle="Learners who completed their programme, by eligibility stage. Documents are numbered and verifiable once issued." />
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         {STAGES.map((s) => (
           <KpiTile key={s} label={s} value={list.counts[s]} icon={STAGE_ICON[s]} tone={STAGE_TONE[s]} active={stage === s} onClick={() => changeStage(s)} />
         ))}
@@ -122,20 +137,20 @@ function ReadyContent({ api, session, grants }: AdminPageProps & { grants: Crede
             <div role="status" className="flex flex-wrap items-center gap-2 rounded-xl bg-primary/5 px-3 py-2 text-sm">
               <span className="font-medium">{selected.size} selected</span>
               <Button variant="outline" size="sm" className="gap-1" onClick={() => exportRows(selectedRows)}><Download aria-hidden="true" className="size-4" /> Excel</Button>
-              <Button size="sm" disabled={selectedRows.length === 0 || selectedRows.some((r) => r.status !== 'Ready')} onClick={() => setIssue({ rows: selectedRows, choice: 'certificate' })}>Bulk generate</Button>
+              <Button size="sm" disabled={selectedRows.length === 0 || selectedRows.some((r) => r.status !== 'Ready') || bulkBlock !== ''} title={bulkBlock || undefined} onClick={() => setIssue({ rows: selectedRows, choice: 'certificate' })}>Bulk generate</Button>
               <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>Clear selection</Button>
             </div>
           ) : null}
         </div>
         {sorted.length === 0 ? (
-          <EmptyState icon={FileCheck2} title={`No ${stage} learners`} body={hasFilters ? 'No learners match these filters.' : 'Students appear here when their certificate combination includes TTII and a completion rule exists for their course.'} />
+          <EmptyState icon={FileCheck2} title={`No ${stage} learners`} body={hasFilters ? 'No learners match these filters.' : stage === 'Rule missing' ? 'Every course with TTII learners has a completion rule.' : 'Students appear here when their certificate combination includes TTII and a completion rule exists for their course.'} />
         ) : (
           <div className="overflow-x-auto">
             <ReadyTable
               rows={paged.current} stage={stage} selected={selected} sortKey={sort.key} sortDir={sort.dir} canOverride={grants.override}
               onSort={onSort} onToggle={toggleOne} onToggleAll={toggleAll} onView={setCriteriaRow}
               onHold={(row, kind) => setHold({ row, kind })} onOverride={(row) => setHold({ row, kind: 'override' })}
-              onGenerate={(row, choice) => setIssue({ rows: [row], choice })}
+              readiness={readiness} onGenerate={(row, choice) => setIssue({ rows: [row], choice })}
             />
           </div>
         )}
@@ -143,7 +158,7 @@ function ReadyContent({ api, session, grants }: AdminPageProps & { grants: Crede
       </Card>
       <CriteriaSheet api={api} token={token} row={criteriaRow} onClose={() => setCriteriaRow(null)} />
       <HoldDialog key={hold ? `${hold.kind}-${hold.row.enrolId}` : 'none'} api={api} token={token} target={hold} holdReasons={list.holdReasons} onClose={() => setHold(null)} onDone={done} />
-      {issue ? <IssueDialog api={api} token={token} rows={issue.rows} initialChoice={issue.choice} onClose={() => setIssue(null)} onDone={done} /> : null}
+      {issue ? <IssueDialog api={api} token={token} rows={issue.rows} readiness={readiness} initialChoice={issue.choice} onClose={() => setIssue(null)} onDone={done} /> : null}
     </div>
   );
 }

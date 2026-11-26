@@ -7,8 +7,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import type { AdminPortalApi } from '../../../admin-portal-api.js';
 import { Pill } from '../../../shared/components/ui-kit.js';
-import type { ReadyRow } from '../credential-issue-types.js';
-import { DOC_OPTIONS, choiceDisabled, typesFor, type DocChoice } from './ready-model.js';
+import type { IssueReadinessRow, ReadyRow } from '../credential-issue-types.js';
+import { DOC_OPTIONS, choiceDisabled, generateBlockReason, typesFor, type DocChoice } from './ready-model.js';
 
 const FIELD = 'h-9 w-full rounded-md border border-input bg-background px-3 text-sm';
 const width = (px: number) => { const w = `min(${px}px, calc(100vw - 2rem))`; return { width: w, maxWidth: w }; };
@@ -70,8 +70,8 @@ export function HoldDialog({ api, token, target, holdReasons, onClose, onDone }:
   );
 }
 
-export function IssueDialog({ api, token, rows, initialChoice, onClose, onDone }: {
-  api: AdminPortalApi; token: string; rows: ReadyRow[]; initialChoice: DocChoice; onClose: () => void; onDone: () => void;
+export function IssueDialog({ api, token, rows, initialChoice, readiness = [], onClose, onDone }: {
+  api: AdminPortalApi; token: string; rows: ReadyRow[]; initialChoice: DocChoice; readiness?: readonly IssueReadinessRow[]; onClose: () => void; onDone: () => void;
 }) {
   const firstFree = DOC_OPTIONS.find((o) => !choiceDisabled(o.value, rows))?.value ?? initialChoice;
   const [choice, setChoice] = useState<DocChoice>(choiceDisabled(initialChoice, rows) ? firstFree : initialChoice);
@@ -79,6 +79,7 @@ export function IssueDialog({ api, token, rows, initialChoice, onClose, onDone }
   const [busy, setBusy] = useState(false);
   const bulk = rows.length > 1;
   const blocked = choiceDisabled(choice, rows);
+  const notPrintable = generateBlockReason(choice, rows, readiness);
   const issue = async () => {
     setBusy(true);
     try {
@@ -105,10 +106,11 @@ export function IssueDialog({ api, token, rows, initialChoice, onClose, onDone }
             <Label htmlFor="doc-type">Document type</Label>
             <select id="doc-type" className={FIELD} value={choice} onChange={(e) => setChoice(e.target.value as DocChoice)}>
               {DOC_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value} disabled={choiceDisabled(o.value, rows)}>{o.label}</option>
+                <option key={o.value} value={o.value} disabled={choiceDisabled(o.value, rows) || generateBlockReason(o.value, rows, readiness) !== ''}>{o.label}</option>
               ))}
             </select>
             {blocked ? <p className="text-xs text-rose-700">A selected learner already has this document; choose another type.</p> : null}
+            {notPrintable ? <p role="alert" className="text-xs text-rose-700">{notPrintable}</p> : null}
             <p className="text-xs text-muted-foreground">
               {bulk ? 'Review each learner before issuing the selected documents.' : 'Review the learner below before issuing.'}{' '}
               There is no PDF preview step: the real PDF, with its number and verification ID, is generated when you issue.
@@ -133,7 +135,7 @@ export function IssueDialog({ api, token, rows, initialChoice, onClose, onDone }
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button disabled={!reviewed || blocked || busy} onClick={() => void issue()}>{bulk ? `Issue ${rows.length} documents` : 'Issue'}</Button>
+          <Button disabled={!reviewed || blocked || notPrintable !== '' || busy} onClick={() => void issue()}>{bulk ? `Issue ${rows.length} documents` : 'Issue'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

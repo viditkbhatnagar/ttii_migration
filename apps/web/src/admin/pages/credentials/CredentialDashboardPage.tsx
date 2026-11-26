@@ -73,9 +73,10 @@ function DashboardContent({ api, session, onNavigate }: AdminPageProps) {
       series: [{ type: 'bar', data: rows.map((r) => r.count), itemStyle: { color: colors.primary, borderRadius: [0, 6, 6, 0] }, barMaxWidth: 22 }],
     };
   }, [data, colors]);
+  const deliveryTotal = (data?.deliveryStatus ?? []).reduce((sum, d) => sum + d.count, 0);
   const donutOption = useMemo<EChartsOption>(() => ({
     tooltip: { trigger: 'item' }, legend: { bottom: 0, textStyle: { color: colors.muted, fontSize: 11 } },
-    series: [{ type: 'pie', radius: ['52%', '74%'], center: ['50%', '44%'], label: { show: false }, color: DONUT_COLORS, data: (data?.deliveryStatus ?? []).map((d) => ({ name: d.label, value: d.count })) }],
+    series: [{ type: 'pie', radius: ['52%', '74%'], center: ['50%', '44%'], label: { show: false }, color: DONUT_COLORS, data: (data?.deliveryStatus ?? []).filter((d) => d.count > 0).map((d) => ({ name: d.label, value: d.count })) }],
   }), [data, colors]);
 
   if (loading && !data) return <p className="p-12 text-center text-sm text-muted-foreground">Loading...</p>;
@@ -89,7 +90,7 @@ function DashboardContent({ api, session, onNavigate }: AdminPageProps) {
     { key: 'enrolmentNo', label: 'Learner ID', value: (r) => r.enrolmentNo },
     { key: 'learner', label: 'Learner', value: (r) => r.learner },
     { key: 'course', label: 'Course', value: (r) => r.course },
-    { key: 'centre', label: 'Centre', value: (r) => r.centre || '-' },
+    { key: 'centre', label: 'Centre', value: (r) => r.centre || 'TTII direct' },
     { key: 'days', label: 'Days waiting', value: (r) => r.daysWaiting, render: (r) => <span className={cn('font-semibold tabular-nums', r.late ? 'text-rose-600' : '')}>{r.daysWaiting}</span> },
   ];
 
@@ -106,10 +107,28 @@ function DashboardContent({ api, session, onNavigate }: AdminPageProps) {
         <Card title="Issuance by course" subtitle="Top 6 courses, last 12 months">
           {data.issuanceByCourse.length === 0 ? <p className="py-10 text-center text-sm text-muted-foreground">Nothing issued yet.</p> : <EChart option={barOption} className="h-64 w-full" ariaLabel="Issuance by course" />}
         </Card>
-        <Card title="Delivery status" subtitle="Where issued documents are now"><EChart option={donutOption} className="h-64 w-full" ariaLabel="Delivery status of issued documents" /></Card>
+        <Card title="Delivery status" subtitle="Where issued documents are now">
+          {deliveryTotal === 0 ? <p className="py-10 text-center text-sm text-muted-foreground">Nothing issued yet.</p> : <EChart option={donutOption} className="h-64 w-full" ariaLabel="Delivery status of issued documents" />}
+        </Card>
       </div>
-      <Card title="Needs attention" subtitle="Ready learners waiting longest">
+      {data.ruleMissing.learners > 0 ? (
+        <p role="status" className="flex flex-wrap items-center gap-x-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
+          <span>
+            {data.ruleMissing.learners} {data.ruleMissing.learners === 1 ? 'learner' : 'learners'} in {data.ruleMissing.courses.length} {data.ruleMissing.courses.length === 1 ? 'course have' : 'courses have'} no completion rule
+            {' '}({data.ruleMissing.courses.map((c) => c.course).join(', ')}). Add one in Settings &gt; Completion Rules.
+          </span>
+          <button type="button" className="font-medium text-primary hover:underline" onClick={() => onNavigate('/admin/credentials/settings')}>Open settings</button>
+          <button type="button" className="font-medium text-primary hover:underline" onClick={() => onNavigate('/admin/credentials/ready?stage=Rule%20missing')}>View learners</button>
+        </p>
+      ) : null}
+      <Card title="Needs attention" subtitle={data.needsAttentionTotal > data.needsAttention.length ? `Top ${data.needsAttention.length} of ${data.needsAttentionTotal} Ready learners, waiting longest` : 'Ready learners waiting longest'}>
         <CredTable columns={attentionColumns} rows={data.needsAttention} rowKey={(r) => r.enrolmentNo + r.learner} empty="Nothing waiting to issue. Students appear here when their certificate combination includes TTII and a completion rule exists for their course." pageSize={5} noun="learners" />
+        {data.needsAttentionTotal > 0 ? (
+          <button type="button" className="mt-3 text-xs font-medium text-primary hover:underline" onClick={() => onNavigate('/admin/credentials/ready?stage=Ready&sort=daysWaiting&dir=desc')}>
+            View all {data.needsAttentionTotal} in Ready to Issue
+          </button>
+        ) : null}
       </Card>
       <div className="grid gap-4 lg:grid-cols-3">
         <Card title="Recent activity">

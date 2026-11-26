@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Eye, Pencil, Trash2 } from 'lucide-react';
+import { Eye, Pencil, PowerOff, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { TableCell, TableHead, TableRow } from '@/components/ui/table';
 import { asString } from '../../../shared/utils/admin-data-utils.js';
@@ -135,10 +135,25 @@ export function RowCells({ tab, row, courses, onViewImage }: {
   }
 }
 
-export function RowActions({ tab, row, onPreview, onEdit, onDelete }: {
-  tab: SettingTab; row: ConfigRow | SeriesRow; onPreview: () => void; onEdit: () => void; onDelete: () => void;
+export function RowActions({ tab, row, onPreview, onEdit, onDelete, onDeactivate }: {
+  tab: SettingTab; row: ConfigRow | SeriesRow; onPreview: () => void; onEdit: () => void; onDelete: () => void; onDeactivate: () => void;
 }) {
   const retained = tab === 'rule' && (row as ConfigRow).active;
+  // A used record keeps its history: Delete becomes Deactivate (numbering series have no off switch, so they just say so).
+  const used = row.inUse && (tab === 'grading' || tab === 'hold_reason' || tab === 'number_series');
+  if (used) {
+    const cfg = row as ConfigRow;
+    return (
+      <TableCell className="whitespace-nowrap text-right">
+        <Button size="sm" variant="ghost" className="gap-1" onClick={onEdit}><Pencil aria-hidden="true" className="size-4" /> Edit</Button>
+        {tab !== 'number_series' && cfg.active ? (
+          <Button size="sm" variant="ghost" className="gap-1" title="Used by issued credentials or holds, so it cannot be deleted" onClick={onDeactivate}>
+            <PowerOff aria-hidden="true" className="size-4" /> Deactivate
+          </Button>
+        ) : <span className="px-2 text-xs text-muted-foreground">{tab === 'number_series' ? 'In use' : 'In use (inactive)'}</span>}
+      </TableCell>
+    );
+  }
   return (
     <TableCell className="whitespace-nowrap text-right">
       {tab === 'template' ? <Button size="sm" variant="ghost" className="gap-1" onClick={onPreview}><Eye aria-hidden="true" className="size-4" /> Preview</Button> : null}

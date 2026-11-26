@@ -100,6 +100,19 @@ function SettingsBody({ api, session }: AdminPageProps) {
     } catch (error) { toast.error(messageFromError(error) || 'Could not delete.'); }
   };
 
+  const deactivate = async (row: Row) => {
+    if (tab === 'number_series') return;
+    const cfg = row as ConfigRow;
+    if (!(await confirm({ title: 'Deactivate this setting?', description: 'It stays on record for issued credentials but is no longer offered. You can switch it back on by editing it.', confirmText: 'Deactivate' }))) return;
+    try {
+      const out = await api.saveCredentialSetting(token, tab, { id: cfg.id, name: cfg.name, active: false, data: cfg.data });
+      if (out.status !== 1) { toast.error(out.message || 'Could not deactivate.'); return; }
+      toast.success('Setting deactivated');
+      list.reload();
+      lookups.reload();
+    } catch (error) { toast.error(messageFromError(error) || 'Could not deactivate.'); }
+  };
+
   const meta = SETTING_TABS.find((t) => t.id === tab) as (typeof SETTING_TABS)[number];
   const previewTemplate = previewing && {
     docType: (asString(previewing.data.docType) || 'certificate'), level: asString(previewing.data.level), courseId: previewing.courseId,
@@ -164,7 +177,7 @@ function SettingsBody({ api, session }: AdminPageProps) {
                 {shown.map((r) => (
                   <TableRow key={r.id} className="hover:bg-muted/30">
                     <RowCells tab={tab} row={r} courses={courses} onViewImage={(key) => { void openPrivateImage(api, token, key); }} />
-                    <RowActions tab={tab} row={r} onPreview={() => setPreviewing(r as ConfigRow)} onEdit={() => setEditing({ row: r })} onDelete={() => { void remove(r); }} />
+                    <RowActions tab={tab} row={r} onPreview={() => setPreviewing(r as ConfigRow)} onEdit={() => setEditing({ row: r })} onDelete={() => { void remove(r); }} onDeactivate={() => { void deactivate(r); }} />
                   </TableRow>
                 ))}
               </TableBody>

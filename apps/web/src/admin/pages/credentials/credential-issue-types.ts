@@ -2,7 +2,7 @@
 // apps/api/src/operations/credential-eligibility-service.ts, credential-issued-read-service.ts
 // and credential-issue-service.ts; keep in step with those.
 
-export type EligibilityStatus = 'Ready' | 'On Hold' | 'Not Eligible' | 'In Progress';
+export type EligibilityStatus = 'Ready' | 'On Hold' | 'Not Eligible' | 'In Progress' | 'Rule missing';
 export type DocTypeKey = 'certificate' | 'marksheet' | 'provisional';
 export type IssuedStatus = 'valid' | 'revoked' | 'superseded';
 
@@ -56,7 +56,11 @@ export interface Criterion {
   met: boolean;
   mandatory: boolean;
   source: string;
+  shortfall?: string;
 }
+
+/** Can a document type be issued for a course right now (signature image + design present)? */
+export interface IssueReadinessRow { courseId: number; course: string; docType: DocTypeKey; canIssue: boolean; reason: string }
 
 export interface SubjectRow {
   code: string;

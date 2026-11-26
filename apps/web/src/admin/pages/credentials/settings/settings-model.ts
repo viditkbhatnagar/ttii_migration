@@ -55,8 +55,10 @@ export const cgpaLabel = (v: string): string => CGPA_METHODS.find((p) => p.value
 export interface ConfigRow {
   id: number; name: string; courseId: number | null; version: number; effectiveFrom: string; active: boolean;
   data: Record<string, unknown>;
+  /** Grading scheme / hold reason already used: deactivate instead of delete. */
+  inUse: boolean;
 }
-export interface SeriesRow { id: number; docType: string; prefix: string; year: number; padding: number; nextNumber: number; resetYearly: boolean; example: string }
+export interface SeriesRow { id: number; docType: string; prefix: string; year: number; padding: number; nextNumber: number; resetYearly: boolean; example: string; /** Issued documents exist: cannot be deleted. */ inUse: boolean }
 export interface CourseOption { id: number; title: string; level: string }
 
 function rec(v: unknown): Record<string, unknown> {
@@ -68,7 +70,7 @@ export function toConfigRows(raw: unknown): ConfigRow[] {
     const o = rec(r);
     return {
       id: asNumber(o.id), name: asString(o.name), courseId: o.courseId === null || o.courseId === undefined ? null : asNumber(o.courseId),
-      version: asNumber(o.version) || 1, effectiveFrom: asString(o.effectiveFrom), active: o.active === true, data: rec(o.data),
+      version: asNumber(o.version) || 1, effectiveFrom: asString(o.effectiveFrom), active: o.active === true, data: rec(o.data), inUse: o.inUse === true,
     };
   });
 }
@@ -77,7 +79,7 @@ export function toSeriesRows(raw: unknown): SeriesRow[] {
     const o = rec(r);
     return {
       id: asNumber(o.id), docType: asString(o.docType), prefix: asString(o.prefix), year: asNumber(o.year), padding: asNumber(o.padding),
-      nextNumber: asNumber(o.nextNumber), resetYearly: o.resetYearly === true, example: asString(o.example),
+      nextNumber: asNumber(o.nextNumber), resetYearly: o.resetYearly === true, example: asString(o.example), inUse: o.inUse === true,
     };
   });
 }

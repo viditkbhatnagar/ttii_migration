@@ -5,9 +5,11 @@ import type { AdminPortalApi } from '../../../admin-portal-api.js';
 import { Pill } from '../../../shared/components/ui-kit.js';
 import { dash, fmtDateTime } from '../credential-format.js';
 import type { EligibilityDetail, ReadyRow, SubjectRow } from '../credential-issue-types.js';
-import { STAGE_TONE } from './ready-model.js';
+import { STAGE_TONE, centreLabel } from './ready-model.js';
 
-const W = 'min(560px, calc(100vw - 1rem))';
+// Fits the viewport on every screen: never wider than 560px nor than the window; the body scrolls
+// inside (the close button stays put), and the subjects table scrolls sideways within the panel.
+const W = 'min(560px, 100vw)';
 
 function Subjects({ subjects }: { subjects: SubjectRow[] }) {
   if (subjects.length === 0) return null;
@@ -23,7 +25,7 @@ function Subjects({ subjects }: { subjects: SubjectRow[] }) {
   return (
     <section className="grid gap-2">
       <h3 className="text-sm font-semibold">Subjects</h3>
-      <div className="overflow-x-auto rounded-xl border border-border">
+      <div className="max-w-full overflow-x-auto rounded-xl border border-border">
         <table className="w-full text-xs">
           <thead className="bg-muted/50 text-left text-muted-foreground">
             <tr>{cols.map(([h]) => <th key={h} className="whitespace-nowrap px-3 py-2 font-medium">{h}</th>)}</tr>
@@ -56,12 +58,12 @@ export function CriteriaSheet({ api, token, row, onClose }: { api: AdminPortalAp
   const shown = detail?.row ?? row;
   return (
     <Sheet open={row !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <SheetContent side="right" style={{ width: W, maxWidth: W }} className="@container overflow-y-auto sm:max-w-none">
-        <SheetHeader>
+      <SheetContent side="right" style={{ width: W, maxWidth: W }} className="@container gap-0 overflow-hidden sm:max-w-none">
+        <SheetHeader className="pr-12">
           <SheetTitle>Completion criteria</SheetTitle>
-          <SheetDescription>{shown ? `${shown.learner} · ${shown.enrolmentNo}` : ''}</SheetDescription>
+          <SheetDescription>{shown ? `${shown.learner} · ${shown.enrolmentNo} · ${centreLabel(shown.centre)}` : ''}</SheetDescription>
         </SheetHeader>
-        <div className="grid gap-5 px-4 pb-6">
+        <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start gap-5 overflow-y-auto overflow-x-hidden px-4 pb-6 pt-4 [&>*]:min-w-0">
           {error ? <p role="alert" className="text-sm text-rose-700">{error}</p> : null}
           {!detail && !error ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
           {detail ? (
@@ -71,7 +73,7 @@ export function CriteriaSheet({ api, token, row, onClose }: { api: AdminPortalAp
                 {detail.ruleVersion !== null ? <span className="text-sm text-muted-foreground">{detail.row.percent}% met · Rule v{detail.ruleVersion}</span> : null}
               </div>
               {detail.criteria.length === 0 && detail.ruleVersion === null ? (
-                <p className="text-sm text-muted-foreground">No completion rule is effective for this course yet.</p>
+                <p className="text-sm text-muted-foreground">{detail.row.status === 'Rule missing' ? 'No completion rule exists for this course. Add one in Settings > Completion Rules.' : 'No completion rule is effective for this course yet.'}</p>
               ) : (
                 <ul className="grid gap-2">
                   {detail.criteria.map((c) => (

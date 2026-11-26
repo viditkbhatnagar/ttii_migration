@@ -7,8 +7,8 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { SortHead } from '../../students/list-chrome.js';
 import { dash, fmtDate, fmtDateTime } from '../credential-format.js';
-import type { ReadyRow } from '../credential-issue-types.js';
-import type { DocChoice, ReadySortKey } from './ready-model.js';
+import type { IssueReadinessRow, ReadyRow } from '../credential-issue-types.js';
+import { centreLabel, generateBlockReason, type DocChoice, type ReadySortKey } from './ready-model.js';
 import type { EligibilityStatus } from '../credential-issue-types.js';
 
 export interface ReadyTableProps {
@@ -18,6 +18,7 @@ export interface ReadyTableProps {
   sortKey: ReadySortKey;
   sortDir: 'asc' | 'desc';
   canOverride: boolean;
+  readiness: readonly IssueReadinessRow[];
   onSort: (k: ReadySortKey) => void;
   onToggle: (id: number, on: boolean) => void;
   onToggleAll: () => void;
@@ -72,7 +73,7 @@ export function ReadyTable(p: ReadyTableProps) {
               <SortHead label="On hold since" k="heldSince" {...sort} />
             </>
           ) : null}
-          {stage === 'Not Eligible' ? <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">Missing requirements</TableHead> : null}
+          {stage === 'Not Eligible' || stage === 'Rule missing' ? <TableHead className="whitespace-nowrap text-xs font-medium text-muted-foreground">{stage === 'Rule missing' ? 'Next step' : 'Missing requirements'}</TableHead> : null}
           {stage === 'In Progress' ? <SortHead label="Criteria met" k="percent" {...sort} /> : null}
           <TableHead className="w-12 text-xs font-medium text-muted-foreground">Action</TableHead>
         </TableRow>
@@ -89,7 +90,7 @@ export function ReadyTable(p: ReadyTableProps) {
             </TableCell>
             <TableCell className="min-w-40 max-w-64 whitespace-normal text-sm">{dash(r.course)}</TableCell>
             <TableCell className="whitespace-nowrap text-sm">{dash(r.batch)}</TableCell>
-            <TableCell className="whitespace-nowrap text-sm">{dash(r.centre)}</TableCell>
+            <TableCell className="whitespace-nowrap text-sm">{centreLabel(r.centre)}</TableCell>
             <TableCell className="whitespace-nowrap text-sm tabular-nums">{dash(fmtDate(r.completionDate))}</TableCell>
             {stage === 'Ready' ? (
               <>
@@ -105,6 +106,7 @@ export function ReadyTable(p: ReadyTableProps) {
               </>
             ) : null}
             {stage === 'Not Eligible' ? <TableCell className="min-w-48 max-w-72 whitespace-normal text-sm text-rose-700">{dash(r.failure)}</TableCell> : null}
+            {stage === 'Rule missing' ? <TableCell className="min-w-48 max-w-72 whitespace-normal text-sm text-muted-foreground">Add a completion rule for this course in Settings &gt; Completion Rules.</TableCell> : null}
             {stage === 'In Progress' ? <TableCell className="text-sm tabular-nums">{r.percent}%</TableCell> : null}
             <TableCell>
               <DropdownMenu>
@@ -120,9 +122,12 @@ export function ReadyTable(p: ReadyTableProps) {
                     <DropdownMenuItem onClick={() => p.onOverride(r)}>Manual override to Ready</DropdownMenuItem>
                   ) : null}
                   <DropdownMenuSeparator />
-                  {GENERATE.map((g) => (
-                    <DropdownMenuItem key={g.choice} disabled={r.status !== 'Ready'} onClick={() => p.onGenerate(r, g.choice)}>{g.label}</DropdownMenuItem>
-                  ))}
+                  {GENERATE.map((g) => {
+                    const block = r.status === 'Ready' ? generateBlockReason(g.choice, [r], p.readiness) : '';
+                    return (
+                      <DropdownMenuItem key={g.choice} disabled={r.status !== 'Ready' || block !== ''} title={block || undefined} onClick={() => p.onGenerate(r, g.choice)}>{g.label}</DropdownMenuItem>
+                    );
+                  })}
                 </DropdownMenuContent>
               </DropdownMenu>
             </TableCell>

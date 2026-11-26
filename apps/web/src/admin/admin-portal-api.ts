@@ -4,7 +4,7 @@ import type {
   NoticeFeed as CredNoticeFeed, ReportData as CredReportData, ScansOverview as CredScansOverview,
 } from './pages/credentials/credential-delivery-model.js';
 import { isImportedLiveSessionPlatform } from '@ttii/shared-types';
-import type { CredResult, CredentialPermissions, EligibilityDetail, IssueResult, IssuedDetail, IssuedRow, ReadyList } from './pages/credentials/credential-issue-types.js';
+import type { CredResult, CredentialPermissions, EligibilityDetail, IssueReadinessRow, IssueResult, IssuedDetail, IssuedRow, ReadyList } from './pages/credentials/credential-issue-types.js';
 
 interface LegacyEnvelope<T> {
   data?: T;
@@ -4125,7 +4125,7 @@ export class AdminPortalApi {
     return asRecord(payload.data) ?? {};
   }
 
-  async saveCredentialDeliverySettings(authToken: string, body: { overdue_days: number; ready_days: number; centre_modes: Record<string, string> }): Promise<{ status: number; message: string }> {
+  async saveCredentialDeliverySettings(authToken: string, body: { overdue_days: number; ready_days: number; ready_not_issued_days?: number; centre_modes: Record<string, string> }): Promise<{ status: number; message: string }> {
     const payload = await this.post<LegacyEnvelope<unknown> & { status?: number }>('/admin/credentials/settings/delivery', authToken, body);
     return { status: Number(payload.status), message: String(payload.message ?? '') };
   }
@@ -4187,6 +4187,12 @@ export class AdminPortalApi {
   credentialReadyAction(authToken: string, kind: 'place_hold' | 'release_hold' | 'override', input: { enrolId: number; reason: string; remarks: string }) {
     return this.credCall<Record<string, unknown>>(
       () => this.post(`/admin/credentials/ready/${kind}`, authToken, { enrol_id: input.enrolId, reason: input.reason, remarks: input.remarks }),
+    );
+  }
+
+  credentialIssueReadiness(authToken: string) {
+    return this.credCall<{ rows: IssueReadinessRow[] }>(
+      () => this.get('/admin/credentials/ready/issue-readiness', authToken),
     );
   }
 

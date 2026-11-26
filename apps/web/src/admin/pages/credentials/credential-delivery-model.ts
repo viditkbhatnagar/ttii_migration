@@ -68,6 +68,8 @@ export interface DashboardData {
   issuedByMonth: Array<{ month: string; count: number }>; issuanceByCourse: Array<{ course: string; count: number }>;
   deliveryStatus: Array<{ label: string; count: number }>;
   needsAttention: Array<{ enrolmentNo: string; learner: string; course: string; centre: string; daysWaiting: number; late: boolean }>;
+  needsAttentionTotal: number;
+  ruleMissing: { learners: number; courses: Array<{ course: string; learners: number }> };
   recentActivity: Array<{ learner: string; action: string; user: string; at: string }>;
   overdueParcels: Array<{ batchNo: string; daysLate: number; learner: string; courier: string }>;
   openAlerts: Array<{ id: number; type: string; details: string; createdAt: string }>;

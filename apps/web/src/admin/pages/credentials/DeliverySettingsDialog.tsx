@@ -23,6 +23,7 @@ export function DeliverySettingsDialog({ open, onClose, onSaved, api, token }: {
 }) {
   const [overdue, setOverdue] = useState('10');
   const [ready, setReady] = useState('3');
+  const [notIssued, setNotIssued] = useState('7');
   const [modes, setModes] = useState<Record<string, string>>({});
   const [centres, setCentres] = useState<Centre[]>([]);
   const [notice, setNotice] = useState('');
@@ -40,6 +41,7 @@ export function DeliverySettingsDialog({ open, onClose, onSaved, api, token }: {
         const s = (settings.settings && typeof settings.settings === 'object' ? settings.settings : {}) as Record<string, unknown>;
         setOverdue(String(asNumber(s.overdueDays) || 10));
         setReady(String(asNumber(s.readyDays) || 3));
+        setNotIssued(String(asNumber(s.readyNotIssuedDays) || 7));
         setModes(Object.fromEntries(Object.entries((s.centreModes && typeof s.centreModes === 'object' ? s.centreModes : {}) as Record<string, unknown>).map(([k, v]) => [k, asString(v)])));
         setNotice(settings.ready === false ? asString(settings.message) : '');
         setCentres(toRecords(centreRows).map((c) => ({ id: asString(c.id), name: asString(c.centre_name) || `Centre ${asString(c.id)}` })).sort((a, b) => a.name.localeCompare(b.name)));
@@ -52,13 +54,13 @@ export function DeliverySettingsDialog({ open, onClose, onSaved, api, token }: {
 
   const dayError = useMemo(() => {
     const ok = (v: string) => /^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= 365;
-    return ok(overdue) && ok(ready) ? '' : 'Days must be whole numbers from 1 to 365.';
-  }, [overdue, ready]);
+    return ok(overdue) && ok(ready) && ok(notIssued) ? '' : 'Days must be whole numbers from 1 to 365.';
+  }, [overdue, ready, notIssued]);
 
   const save = async () => {
     setSaving(true);
     try {
-      const out = await api.saveCredentialDeliverySettings(token, { overdue_days: Number(overdue), ready_days: Number(ready), centre_modes: modes });
+      const out = await api.saveCredentialDeliverySettings(token, { overdue_days: Number(overdue), ready_days: Number(ready), ready_not_issued_days: Number(notIssued), centre_modes: modes });
       if (out.status !== 1) { toast.error(out.message || 'Could not save.'); return; }
       toast.success('Delivery settings saved');
       onSaved?.();
@@ -81,8 +83,11 @@ export function DeliverySettingsDialog({ open, onClose, onSaved, api, token }: {
             <Field label="Overdue after (days)" htmlFor="ds-overdue" hint="A dispatched item with no delivery after this many days is overdue.">
               <Input id="ds-overdue" type="number" min={1} max={365} step={1} value={overdue} onChange={(e) => setOverdue(e.target.value)} />
             </Field>
-            <Field label="Ready-waiting days" htmlFor="ds-ready" hint="A queued print waiting longer than this is flagged.">
+            <Field label="Ready-waiting days" htmlFor="ds-ready" hint="Print queue: a credential already issued and queued for printing, waiting longer than this, is flagged.">
               <Input id="ds-ready" type="number" min={1} max={365} step={1} value={ready} onChange={(e) => setReady(e.target.value)} />
+            </Field>
+            <Field label="Ready but not issued after (days)" htmlFor="ds-notissued" hint="Learners who are eligible but whose credential has not been issued after this many days raise an admin notification.">
+              <Input id="ds-notissued" type="number" min={1} max={365} step={1} value={notIssued} onChange={(e) => setNotIssued(e.target.value)} />
             </Field>
           </div>
           {dayError ? <p role="alert" className="text-sm text-destructive">{dayError}</p> : null}
