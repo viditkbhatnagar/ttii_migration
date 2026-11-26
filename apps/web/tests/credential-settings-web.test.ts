@@ -96,3 +96,9 @@ describe('course-scoped settings rows', () => {
     expect((payload.data as { courseIds: number[] }).courseIds).toEqual([16, 18]);
   });
 });
+
+describe('sidebar', () => {
+  test('the stub Documents Manager group is no longer listed (CM-15)', () => {
+    expect(ADMIN_NAV_TREE.some((e) => e.id === 'documents-manager')).toBe(false);
+  });
+});
