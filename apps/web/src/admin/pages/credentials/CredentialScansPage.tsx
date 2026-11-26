@@ -76,8 +76,8 @@ function ScansContent({ api, session }: AdminPageProps) {
     { key: 'type', label: 'Document type', value: (s) => (s.docType === '-' ? '-' : docTypeLabel(s.docType)), filter: true },
     { key: 'no', label: 'Document no.', value: (s) => s.documentNo, render: (s) => cell(s, s.documentNo) },
     { key: 'course', label: 'Course', value: (s) => s.course, filter: true },
-    { key: 'city', label: 'City', value: (s) => s.city, filter: true },
-    { key: 'country', label: 'Country', value: (s) => s.country, filter: true },
+    { key: 'city', label: 'City', value: (s) => s.city, render: (s) => <LocationCell value={s.city} />, filter: true },
+    { key: 'country', label: 'Country', value: (s) => s.country, render: (s) => <LocationCell value={s.country} />, filter: true },
     { key: 'device', label: 'Device', value: (s) => s.device, filter: true },
     { key: 'method', label: 'Method', value: (s) => (s.method === 'qr' ? 'QR' : 'Manual'), filter: true },
     { key: 'status', label: 'Status shown', value: (s) => SCAN_STATUS_LABEL[s.status] ?? s.status, filter: true, render: (s) => <Pill tone={scanStatusTone(s.status)}>{SCAN_STATUS_LABEL[s.status] ?? s.status}</Pill> },
@@ -106,7 +106,6 @@ function ScansContent({ api, session }: AdminPageProps) {
       <PageTitle title="Scan History" subtitle="Verification scans for TTII-issued credentials" />
       {error ? <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p> : null}
       {data && !data.ready ? <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{data.message}</p> : null}
-      <p className="text-xs text-muted-foreground">City and country are not captured yet (no location service), so they show Unknown and the &quot;Multiple countries&quot; alert cannot fire.</p>
       <div className="flex flex-wrap items-end gap-3">
         <PillTab active={tab === 'all'} label="All scans" count={data?.counts.all ?? 0} onClick={() => setTab('all')} />
         <PillTab active={tab === 'alerts'} label="Alerts" count={data?.counts.openAlerts ?? 0} onClick={() => setTab('alerts')} />
@@ -130,6 +129,11 @@ function ScansContent({ api, session }: AdminPageProps) {
       {reviewing ? <ReviewDialog api={api} token={session.token} alert={reviewing} onClose={() => setReviewing(null)} onDone={reload} /> : null}
     </div>
   );
+}
+
+/** An unknown place reads as a quiet "Unknown" with a neutral tooltip. */
+function LocationCell({ value }: { value: string }) {
+  return !value || value === 'Unknown' ? <span title="Location not available" className="text-muted-foreground">Unknown</span> : <>{value}</>;
 }
 
 export default function CredentialScansPage(props: AdminPageProps) {
