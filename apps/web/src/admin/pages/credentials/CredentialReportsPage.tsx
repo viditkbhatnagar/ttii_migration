@@ -44,6 +44,7 @@ function ReportsContent({ api, session }: AdminPageProps) {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const { data, loading, error } = useAdminPageData(() => api.credReport(session.token, key, { from, to }), [api, session.token, key, from, to]);
+  const counts = useAdminPageData(() => api.credReportCounts(session.token, { from, to }), [api, session.token, from, to]);
   const colors = useChartColors();
 
   const columns = useMemo<Array<CredColumn<Row>>>(() => (data?.columns ?? []).map((c) => ({
@@ -68,7 +69,7 @@ function ReportsContent({ api, session }: AdminPageProps) {
   return (
     <div className="flex flex-col gap-5 p-4 sm:p-6">
       <PageTitle title="Reports" subtitle="Credential reports and settings audit history" />
-      <div className="flex flex-wrap gap-2">{REPORTS.map((r) => <PillTab key={r.key} active={key === r.key} label={r.label} count={key === r.key ? data?.rows.length ?? 0 : 0} onClick={() => setKey(r.key)} />)}</div>
+      <div className="flex flex-wrap gap-2">{REPORTS.map((r) => <PillTab key={r.key} active={key === r.key} label={r.label} count={counts.data?.[r.key] ?? (key === r.key ? data?.rows.length ?? 0 : 0)} onClick={() => setKey(r.key)} />)}</div>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h2 className="text-lg font-semibold">{title}</h2>
         {data?.hasDate ? (

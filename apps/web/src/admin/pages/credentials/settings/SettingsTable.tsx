@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
 import { Eye, Pencil, PowerOff, Trash2 } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TableCell, TableHead, TableRow } from '@/components/ui/table';
 import { asString } from '../../../shared/utils/admin-data-utils.js';
 import { Pill } from '../../../shared/components/ui-kit.js';
 import {
-  cgpaLabel, dmyOf, docTypeLabel, passRuleLabel, type ConfigRow, type CourseOption, type SeriesRow, type SettingTab,
+  cgpaLabel, dmyOf, type BuiltInTemplate, docTypeLabel, passRuleLabel, type ConfigRow, type CourseOption, type SeriesRow, type SettingTab,
 } from './settings-model.js';
 
 // Column sets per tab (spec §1.7) and row cells. Rows for Number Series are SeriesRow, all others ConfigRow.
@@ -165,5 +166,29 @@ export function RowActions({ tab, row, onPreview, onEdit, onDelete, onDeactivate
         <Trash2 aria-hidden="true" className="size-4" /> {retained ? 'Active versions are retained' : 'Delete'}
       </Button>
     </TableCell>
+  );
+}
+
+/** A built-in TTII design: read-only row with a Built-in badge, Active status and Preview. */
+export function BuiltInTemplateRow({ item, onPreview }: { item: BuiltInTemplate; onPreview: () => void }) {
+  return (
+    <TableRow className="bg-muted/20 hover:bg-muted/30">
+      <TableCell className="text-sm font-medium">
+        <div className="flex flex-wrap items-center gap-2">
+          {item.name} <Badge variant="secondary">Built-in</Badge>
+        </div>
+        <p className="mt-0.5 text-xs font-normal text-muted-foreground">{item.note}</p>
+        {!item.available ? <p role="status" className="mt-0.5 text-xs font-normal text-amber-700">Artwork missing on server</p> : null}
+      </TableCell>
+      <TableCell className="text-sm">{docTypeLabel(item.docType)}</TableCell>
+      <TableCell className="max-w-xs text-sm">{item.appliesTo}</TableCell>
+      <TableCell className="text-sm text-muted-foreground">—</TableCell>
+      <TableCell className="text-sm text-muted-foreground">—</TableCell>
+      <TableCell className="text-sm text-muted-foreground">Built-in artwork</TableCell>
+      <TableCell>{status(true)}</TableCell>
+      <TableCell className="whitespace-nowrap text-right">
+        <Button size="sm" variant="ghost" className="gap-1" disabled={!item.available} onClick={onPreview}><Eye aria-hidden="true" className="size-4" /> Preview</Button>
+      </TableCell>
+    </TableRow>
   );
 }

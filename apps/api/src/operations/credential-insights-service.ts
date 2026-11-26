@@ -44,6 +44,20 @@ export class CredentialInsightsService {
     }
   }
 
+  /** Row count of every report for the date range, from one data load (drives the tab chips). */
+  async reportCounts(range: DateRange): Promise<Outcome<{ counts: Record<ReportKey, number> }>> {
+    const clean: DateRange = { from: range.from && YMD.test(range.from) ? range.from : null, to: range.to && YMD.test(range.to) ? range.to : null };
+    const counts = Object.fromEntries(REPORT_KEYS.map((k) => [k, 0])) as Record<ReportKey, number>;
+    try {
+      const data = await loadInsightsData(this.prisma, this.now());
+      const auditRows = await this.auditRows(data);
+      for (const key of REPORT_KEYS) counts[key] = buildReport(key, data, clean, key === 'audit' ? auditRows : []).rows.length;
+    } catch (error: unknown) {
+      if (!isMissingTable(error)) throw error;
+    }
+    return { status: 1, message: 'success', data: { counts } };
+  }
+
   reportList(): Array<{ key: ReportKey; title: string }> {
     return REPORT_KEYS.map((key) => ({ key, title: REPORT_TITLE[key] }));
   }

@@ -209,16 +209,9 @@ export const ADMIN_NAV_TREE: readonly AdminNavEntry[] = [
       { id: 'credential-settings', label: 'Settings', href: '/admin/credentials/settings' },
     ],
   },
-  {
-    id: 'documents-manager',
-    label: 'Documents Manager',
-    icon: 'FolderOpen',
-    children: [
-      { id: 'doc-requests', label: 'Requests', href: '/admin/documents/requests' },
-      { id: 'doc-issued', label: 'Documents Issued', href: '/admin/documents/issued' },
-      { id: 'doc-delivery', label: 'Documents Delivery', href: '/admin/documents/delivery' },
-    ],
-  },
+  // "Documents Manager" (Requests / Documents Issued / Documents Delivery) was removed from the sidebar
+  // (QA CM-15): the three pages are stubs (their API returns no rows, there is no table behind them) and
+  // overlap the Credential Manager. Their routes in admin-routes.ts still resolve so old links do not 404.
   { id: 'events', label: 'Events', href: '/admin/events/index', icon: 'CalendarDays' },
   {
     id: 'entrance-exam',

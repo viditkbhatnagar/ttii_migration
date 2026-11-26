@@ -201,3 +201,24 @@ describe('routes', () => {
     await app.close();
   });
 });
+
+describe('public lookup method (Scan History)', () => {
+  const methods: string[] = [];
+  const build = async () => {
+    const app = Fastify();
+    const never = () => Promise.reject(new Error('must not be called'));
+    registerCredentialIssueRoutes(app, {
+      requireAuth: never as never, requireStudentRole: never as never,
+      eligibility: {} as never, issue: {} as never, issued: {} as never,
+      publicService: { lookup: (_id: string, ctx: { method: string }) => { methods.push(ctx.method); return Promise.resolve({ status: 1, message: 'success', data: {} }); } } as never,
+    });
+    await app.ready();
+    return app;
+  };
+  test('a QR landing (no method) and an unknown method are recorded as QR; only method=manual is Manual', async () => {
+    const app = await build();
+    for (const q of ['id=A', 'id=A&method=qr', 'id=A&method=weird', 'id=A&method=manual']) await app.inject({ method: 'GET', url: `/credentials/public/verify?${q}`, remoteAddress: '5.5.5.5' });
+    expect(methods).toEqual(['qr', 'qr', 'qr', 'manual']);
+    await app.close();
+  });
+});

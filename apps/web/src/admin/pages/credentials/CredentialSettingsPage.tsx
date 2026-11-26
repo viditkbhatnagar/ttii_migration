@@ -16,11 +16,11 @@ import { FilterSelect, PillTab } from '../students/list-chrome.js';
 import { AccessUnavailable } from './AccessUnavailable.js';
 import { openPrivateImage } from './settings/ImageField.js';
 import { SettingEditorDialog } from './settings/SettingEditorDialog.js';
-import { EMPTY_MESSAGE, RowActions, RowCells, SEARCH_PLACEHOLDER, TableHeaders, searchText } from './settings/SettingsTable.js';
+import { BuiltInTemplateRow, EMPTY_MESSAGE, RowActions, RowCells, SEARCH_PLACEHOLDER, TableHeaders, searchText } from './settings/SettingsTable.js';
 import { TemplatePreview } from './settings/TemplatePreview.js';
 import {
-  DOC_TYPES, PASS_RULES, SETTING_TABS, toConfigRows, toCourseOptions, toSeriesRows,
-  type ConfigRow, type CourseOption, type SeriesRow, type SettingTab,
+  DOC_TYPES, NO_TEMPLATES_MESSAGE, PASS_RULES, SETTING_TABS, TEMPLATES_INTRO, builtInMatches, toBuiltInTemplates, toConfigRows, toCourseOptions, toSeriesRows,
+  type BuiltInTemplate, type ConfigRow, type CourseOption, type SeriesRow, type SettingTab,
 } from './settings/settings-model.js';
 import { useCredentialPermissions } from './use-credential-permissions.js';
 
@@ -58,14 +58,28 @@ function SettingsBody({ api, session }: AdminPageProps) {
   useEffect(() => { setSearch(''); setStatusFilter('all'); setFilter(''); }, [tab]);
 
   const rows: Row[] = useMemo(() => (tab === 'number_series' ? toSeriesRows(list.data?.rows) : toConfigRows(list.data?.rows)), [tab, list.data]);
+  const builtIns: BuiltInTemplate[] = useMemo(() => (tab === 'template' ? toBuiltInTemplates(list.data?.builtIn) : []), [tab, list.data]);
+  const shownBuiltIns = useMemo(
+    () => builtIns.filter((b) => builtInMatches(b, search, filter) && statusFilter !== 'inactive'),
+    [builtIns, search, filter, statusFilter],
+  );
+  const previewBuiltIn = async (item: BuiltInTemplate) => {
+    try {
+      const blob = await api.credentialBuiltInSamplePdf(token, item.id);
+      const url = URL.createObjectURL(blob);
+      window.open(url, '_blank', 'noopener,noreferrer');
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (error) { toast.error(messageFromError(error) || 'The sample could not be loaded.'); }
+  };
   const ready = list.data?.ready !== false;
   const notice = asString(list.data?.message);
 
   const counts = useMemo(() => {
     if (tab === 'number_series') return { all: rows.length, active: 0, inactive: 0 };
     const cfg = rows as ConfigRow[];
-    return { all: cfg.length, active: cfg.filter((r) => r.active).length, inactive: cfg.filter((r) => !r.active).length };
-  }, [rows, tab]);
+    const active = cfg.filter((r) => r.active).length + builtIns.length;
+    return { all: cfg.length + builtIns.length, active, inactive: cfg.filter((r) => !r.active).length };
+  }, [rows, tab, builtIns]);
 
   const filterOptions = tab === 'rule' ? courses.map((o) => ({ value: String(o.id), label: o.title }))
     : tab === 'template' ? [...DOC_TYPES] : tab === 'grading' ? [...PASS_RULES] : [];
@@ -143,6 +157,8 @@ function SettingsBody({ api, session }: AdminPageProps) {
         </Button>
       </div>
 
+      {tab === 'template' ? <p className="text-sm text-muted-foreground">{TEMPLATES_INTRO}</p> : null}
+
       {!ready || lookups.data?.notice ? (
         <p role="status" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800">{notice || lookups.data?.notice}</p>
       ) : null}
@@ -167,13 +183,17 @@ function SettingsBody({ api, session }: AdminPageProps) {
       <Card className="gap-0 overflow-hidden border-border/70 p-0 shadow-[var(--shadow-soft)]">
         {list.loading && !list.data ? <PageLoader label="Loading..." /> : list.error && !list.data ? (
           <p role="alert" className="p-6 text-center text-sm text-red-600">{list.error} <Button variant="outline" size="sm" onClick={list.reload}>Retry</Button></p>
-        ) : shown.length === 0 ? (
-          <EmptyState icon={Settings2} title={rows.length === 0 ? EMPTY_MESSAGE[tab] : 'Nothing matches your search.'} />
+        ) : shown.length === 0 && shownBuiltIns.length === 0 ? (
+          <EmptyState icon={Settings2} title={rows.length === 0 && builtIns.length === 0 ? EMPTY_MESSAGE[tab] : 'Nothing matches your search.'} />
         ) : (
           <div className="overflow-x-auto">
             <Table>
               <TableHeader><TableHeaders tab={tab} /></TableHeader>
               <TableBody>
+                {shownBuiltIns.map((b) => <BuiltInTemplateRow key={b.id} item={b} onPreview={() => { void previewBuiltIn(b); }} />)}
+                {tab === 'template' && rows.length === 0 && builtIns.length > 0 ? (
+                  <TableRow><td colSpan={8} className="px-4 py-3 text-sm text-muted-foreground">{NO_TEMPLATES_MESSAGE}</td></TableRow>
+                ) : null}
                 {shown.map((r) => (
                   <TableRow key={r.id} className="hover:bg-muted/30">
                     <RowCells tab={tab} row={r} courses={courses} onViewImage={(key) => { void openPrivateImage(api, token, key); }} />

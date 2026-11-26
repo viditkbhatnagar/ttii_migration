@@ -29,7 +29,7 @@ function makeApp() {
     printItems: done('print'), callerCentre: () => Promise.resolve(5), documentFileUrl: done('docFile'),
   } as unknown as CredentialDeliveryService;
   const scansService = { overview: done('scans'), review: done('review') } as unknown as CredentialScansService;
-  const insightsService = { dashboard: done('dashboard'), report: done('report'), reportList: () => [] } as unknown as CredentialInsightsService;
+  const insightsService = { dashboard: done('dashboard'), report: done('report'), reportCounts: done('reportCounts'), reportList: () => [] } as unknown as CredentialInsightsService;
   const noticeFeed = { adminFeed: () => Promise.resolve({ rows: [], unread: 0 }), markAdminRead: () => Promise.resolve(0) } as unknown as CredentialNoticeFeed;
   const app = Fastify({ logger: false });
   void app.register(multipart);
@@ -43,7 +43,7 @@ function makeApp() {
 const ADMIN_ROUTES: Array<[string, string]> = [
   ['GET', '/admin/credentials/delivery/overview'], ['POST', '/admin/credentials/delivery/print'], ['GET', '/admin/credentials/scans'],
   ['POST', '/admin/credentials/scans/alerts/1/review'], ['GET', '/admin/credentials/notifications'], ['GET', '/admin/credentials/dashboard'],
-  ['GET', '/admin/credentials/reports/issuance'], ['GET', '/admin/credentials/delivery/documents/1/file'],
+  ['GET', '/admin/credentials/reports/issuance'], ['GET', '/admin/credentials/reports/counts'], ['GET', '/admin/credentials/delivery/documents/1/file'],
 ];
 
 describe('admin credential routes', () => {

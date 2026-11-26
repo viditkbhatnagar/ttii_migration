@@ -74,6 +74,22 @@ export function toConfigRows(raw: unknown): ConfigRow[] {
     };
   });
 }
+
+/** A built-in TTII design shown (read-only) at the top of the Templates tab. */
+export interface BuiltInTemplate { id: string; name: string; docType: string; appliesTo: string; available: boolean; note: string }
+export function toBuiltInTemplates(raw: unknown): BuiltInTemplate[] {
+  return (Array.isArray(raw) ? raw : []).map((r) => {
+    const o = rec(r);
+    return { id: asString(o.id), name: asString(o.name), docType: asString(o.docType), appliesTo: asString(o.appliesTo), available: o.available === true, note: asString(o.note) };
+  }).filter((b) => b.id !== '');
+}
+export const TEMPLATES_INTRO = "TTII's certificate and marksheet designs are built in and used automatically. Add a template only to use a different design for a specific course: upload the PDF (A4), choose the course and document type.";
+export const NO_TEMPLATES_MESSAGE = 'No custom templates yet. The built-in TTII designs above are used.';
+export function builtInMatches(b: BuiltInTemplate, query: string, docType: string): boolean {
+  if (docType && b.docType !== docType) return false;
+  const q = query.trim().toLowerCase();
+  return q === '' || `${b.name} ${b.appliesTo} ${b.docType}`.toLowerCase().includes(q);
+}
 export function toSeriesRows(raw: unknown): SeriesRow[] {
   return (Array.isArray(raw) ? raw : []).map((r) => {
     const o = rec(r);

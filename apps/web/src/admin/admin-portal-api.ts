@@ -3660,6 +3660,15 @@ export class AdminPortalApi {
     });
   }
 
+  /** Row count of every report (one request), for the Reports tab chips. */
+  async credReportCounts(authToken: string, range: { from?: string; to?: string } = {}): Promise<Record<string, number>> {
+    const payload = await this.get<LegacyEnvelope<unknown>>('/admin/credentials/reports/counts', authToken, {
+      ...(range.from ? { from: range.from } : {}), ...(range.to ? { to: range.to } : {}),
+    });
+    const counts = asRecord(asRecord(payload.data)?.counts) ?? {};
+    return Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, Number(v) || 0]));
+  }
+
   // ── Completion Policies & Certificates ──────────────────────────
 
   async listCompletionPolicies(authToken: string): Promise<Record<string, unknown>[]> {
@@ -4117,6 +4126,23 @@ export class AdminPortalApi {
     const payload = await this.get<LegacyEnvelope<unknown>>('/admin/credentials/settings/file_url', authToken, { key });
     const url = asRecord(payload.data)?.url;
     return typeof url === 'string' ? url : '';
+  }
+
+  /** A SAMPLE PDF of a built-in TTII design (fake data). Fetched, not linked: the route needs the auth token. */
+  async credentialBuiltInSamplePdf(authToken: string, id: string): Promise<Blob> {
+    const url = new URL('admin/credentials/settings/builtin_sample', this.apiClient.getBaseUrl());
+    url.searchParams.set('id', id);
+    url.searchParams.set('auth_token', authToken);
+    const response = await fetch(url);
+    if (!response.ok || !(response.headers.get('content-type') ?? '').includes('application/pdf')) {
+      let message = 'The sample could not be loaded.';
+      try {
+        const body = (await response.json()) as { message?: unknown };
+        if (typeof body.message === 'string' && body.message) message = body.message;
+      } catch { /* keep the default message */ }
+      throw new Error(message);
+    }
+    return response.blob();
   }
 
   /** { ready, message, settings: { overdueDays, readyDays, centreModes } } */
