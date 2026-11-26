@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  ITEM_TABS, dmyAny, dmyDash, dmyDashTime, itemStatusTone, monthName, scanStatusTone, trendText,
+  ITEM_TABS, PRINT_QUEUE_COLUMNS, columnShownIn, dmyAny, dmyDash, dmyDashTime, itemStatusTone, monthName, scanStatusTone, trendText,
 } from '../src/admin/pages/credentials/credential-delivery-model';
 
 describe('credential display helpers', () => {
@@ -32,5 +32,18 @@ describe('credential display helpers', () => {
     const all = Object.values(ITEM_TABS).flat();
     expect(new Set(all).size).toBe(all.length);
     expect(all).toHaveLength(11);
+  });
+});
+
+describe('Print Queue columns', () => {
+  it('shows only the print columns there, and no dispatch or delivery columns', () => {
+    for (const k of ['awb', 'receiver', 'deliveredAt', 'proof', 'batch', 'dispatched', 'remarks']) expect(columnShownIn('print', k)).toBe(false);
+    expect(PRINT_QUEUE_COLUMNS).toHaveLength(9);
+    for (const k of PRINT_QUEUE_COLUMNS) expect(columnShownIn('print', k)).toBe(true);
+  });
+  it('the other tabs keep their columns (without the select box)', () => {
+    expect(columnShownIn('transit', 'awb')).toBe(true);
+    expect(columnShownIn('delivered', 'proof')).toBe(true);
+    expect(columnShownIn('transit', 'select')).toBe(false);
   });
 });

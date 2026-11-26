@@ -15,7 +15,7 @@ import {
   BatchCreateDialog, BatchDetailDialog, DuplicateDialog, NoticesDialog, PrintDialog, UpdateDialog,
 } from './DeliveryDialogs.js';
 import {
-  BATCH_TYPE_LABEL, ITEM_STATUS_LABEL, ITEM_TABS, dmyAny, docTypeLabel, itemStatusTone, type DeliveryBatch, type DeliveryItem, type ItemTab,
+  BATCH_TYPE_LABEL, ITEM_STATUS_LABEL, columnShownIn, ITEM_TABS, dmyAny, docTypeLabel, itemStatusTone, type DeliveryBatch, type DeliveryItem, type ItemTab,
 } from './credential-delivery-model.js';
 
 // Delivery Tracking (spec §1.4): the print queue, dispatch batches and the
@@ -64,7 +64,7 @@ function DeliveryContent({ api, session }: AdminPageProps) {
 
   const toggle = (id: number): void => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
-  const itemColumns: Array<CredColumn<DeliveryItem>> = [
+  const allItemColumns: Array<CredColumn<DeliveryItem>> = [
     ...(tab === 'print' ? [{
       key: 'select', label: 'Select', value: (i: DeliveryItem) => (selected.includes(i.id) ? 1 : 0), className: 'w-10',
       render: (i: DeliveryItem) => (i.documentStatus === 'valid' ? <input type="checkbox" aria-label={`Select ${i.documentNo}`} checked={selected.includes(i.id)} onChange={() => toggle(i.id)} /> : null),
@@ -108,6 +108,9 @@ function DeliveryContent({ api, session }: AdminPageProps) {
       ),
     },
   ];
+
+  // Dispatch and delivery columns belong to their own tabs; the Print Queue stays lean.
+  const itemColumns = allItemColumns.filter((c) => columnShownIn(tab, c.key));
 
   const batchColumns: Array<CredColumn<DeliveryBatch>> = [
     { key: 'batchNo', label: 'Batch no.', value: (b) => b.batchNo },

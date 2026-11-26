@@ -160,3 +160,7 @@ export const ALERT_TYPE_LABEL: Record<string, string> = {
 export function trendText(pct: number): string {
   return `${pct > 0 ? '+' : ''}${pct}%`;
 }
+
+/** Columns of the Print Queue tab (CM-14): dispatch and delivery details live in their own tabs. */
+export const PRINT_QUEUE_COLUMNS: readonly string[] = ['select', 'documentNo', 'learner', 'type', 'course', 'centre', 'serial', 'status', 'actions'];
+export const columnShownIn = (tab: string, key: string): boolean => (tab === 'print' ? PRINT_QUEUE_COLUMNS.includes(key) : key !== 'select');
