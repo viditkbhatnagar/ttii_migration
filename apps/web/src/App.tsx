@@ -20,6 +20,7 @@ import { ConfirmDialogProvider } from '@/components/confirm-dialog';
 import { SessionExpiredDialog } from '@/components/SessionExpiredDialog';
 
 import { detectPortalFromSubdomain, getSubdomainRedirectPath } from './lib/subdomain.js';
+import { navigateTo } from './lib/navigate.js';
 import { AdminPortal, normalizeAdminPath } from './admin/admin-portal.js';
 import { AdminPortalApi } from './admin/admin-portal-api.js';
 import { CentrePortal, normalizeCentrePath } from './centre/centre-portal.js';
@@ -155,20 +156,6 @@ function usePathname(initialPath: string): string {
   }, []);
 
   return pathname;
-}
-
-function navigateTo(pathname: string): void {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
-  const normalizedPath = normalizePathname(pathname);
-  if (window.location.pathname === normalizedPath) {
-    return;
-  }
-
-  window.history.pushState({}, '', normalizedPath);
-  window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
 function resolveApiBaseUrl(): string {
