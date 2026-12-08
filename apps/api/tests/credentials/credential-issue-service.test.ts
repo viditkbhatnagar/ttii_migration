@@ -43,18 +43,18 @@ describe('number allocation', () => {
     const tx = seriesFake({ id: 1, doc_type: 'certificate', prefix: 'TTII/CERT', year: 2026, padding: 6, next_number: 1, reset_yearly: true });
     const numbers = await Promise.all(Array.from({ length: 25 }, () => allocate(svc, tx, 'certificate', '2026-11-14')));
     expect(new Set(numbers).size).toBe(25);
-    expect([...numbers].sort()[0]).toBe('TTII/CERT/2026/000001');
-    expect([...numbers].sort()[24]).toBe('TTII/CERT/2026/000025');
+    expect([...numbers].sort()[0]).toBe('TTII-CERT-2026-000001');
+    expect([...numbers].sort()[24]).toBe('TTII-CERT-2026-000025');
   });
   test('the yearly reset restarts at 1 in a new IST year; without reset the year stays', async () => {
     const reset = seriesFake({ id: 1, doc_type: 'certificate', prefix: 'TTII/CERT', year: 2025, padding: 6, next_number: 90, reset_yearly: true });
-    expect(await allocate(svc, reset, 'certificate', '2026-01-02')).toBe('TTII/CERT/2026/000001');
+    expect(await allocate(svc, reset, 'certificate', '2026-01-02')).toBe('TTII-CERT-2026-000001');
     const keep = seriesFake({ id: 1, doc_type: 'certificate', prefix: 'TTII/CERT', year: 2025, padding: 4, next_number: 90, reset_yearly: false });
-    expect(await allocate(svc, keep, 'certificate', '2026-01-02')).toBe('TTII/CERT/2025/0090');
+    expect(await allocate(svc, keep, 'certificate', '2026-01-02')).toBe('TTII-CERT-2025-0090');
   });
   test('a missing series is created with the default prefix', async () => {
     const tx = seriesFake(null);
-    expect(await allocate(svc, tx, 'marksheet', '2026-11-14')).toBe('TTII/MARK/2026/000001');
+    expect(await allocate(svc, tx, 'marksheet', '2026-11-14')).toBe('TTII-MARK-2026-000001');
   });
 });
 

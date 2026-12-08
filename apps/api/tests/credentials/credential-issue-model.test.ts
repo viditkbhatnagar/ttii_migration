@@ -17,8 +17,9 @@ const input = (over: Partial<Parameters<typeof publicProjection>[0]> = {}) => ({
 
 describe('numbers and identifiers', () => {
   test('document number format and padding', () => {
-    expect(formatDocumentNo('TTII/CERT', 2026, 123, 6)).toBe('TTII/CERT/2026/000123');
-    expect(formatDocumentNo('', 2026, 1, 3)).toBe('TTII/DOC/2026/001');
+    expect(formatDocumentNo('TI-CER', 2026, 2, 4)).toBe('TI-CER-2026-0002');
+    expect(formatDocumentNo('TTII/CERT', 2026, 123, 6)).toBe('TTII-CERT-2026-000123');
+    expect(formatDocumentNo('', 2026, 1, 3)).toBe('TTII-DOC-2026-001');
   });
   test('correction number replaces any previous -R suffix', () => {
     expect(correctionDocumentNo('TTII/CERT/2026/000001', 1)).toBe('TTII/CERT/2026/000001-R1');

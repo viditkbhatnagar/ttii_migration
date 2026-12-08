@@ -252,14 +252,19 @@ export class CredentialSettingsService {
     return !!(await this.prisma.credential_documents.findFirst({ where: { snapshot: { contains: `"gradingName":${JSON.stringify(name)}` } }, select: { id: true } }));
   }
 
-  /** Highest number already issued for a series (document type + prefix + year), 0 when none. */
+  /**
+   * Highest number already issued for a series (document type + prefix + year), 0 when none.
+   * Both the current PREFIX-YYYY-NNNN and the earlier PREFIX/YYYY/NNNN numbers count.
+   */
   private async lastIssuedNumber(docType: string, prefix: string, year: number): Promise<number> {
+    const dashed = formatDocumentNo(prefix, year, 0, 1).slice(0, -1);
     const docs = await this.prisma.credential_documents.findMany({
-      where: { doc_type: docType, document_no: { startsWith: `${prefix}/${year}/` } }, select: { document_no: true },
+      where: { doc_type: docType, OR: [{ document_no: { startsWith: dashed } }, { document_no: { startsWith: `${prefix}/${year}/` } }] },
+      select: { document_no: true },
     });
     let max = 0;
     for (const d of docs) {
-      const m = /\/(\d+)(?:-R\d+)?$/.exec(d.document_no);
+      const m = /[/-](\d+)(?:-R\d+)?$/.exec(d.document_no);
       if (m) max = Math.max(max, Number(m[1]));
     }
     return max;
@@ -310,7 +315,7 @@ export class CredentialSettingsService {
       if (clash && clash.id !== id) return refuse('A number series already exists for this document type.');
       const lastUsed = await this.lastIssuedNumber(s.docType, s.prefix, s.year);
       if (s.nextNumber <= lastUsed) {
-        return refuse(`Number ${lastUsed} has already been issued for ${s.prefix}/${s.year}. Set the next number above ${lastUsed}.`);
+        return refuse(`Number ${lastUsed} has already been issued for ${formatDocumentNo(s.prefix, s.year, 0, 1).slice(0, -2)}. Set the next number above ${lastUsed}.`);
       }
       const nextNo = formatDocumentNo(s.prefix, s.year, s.nextNumber, s.padding);
       if (await this.prisma.credential_documents.findFirst({ where: { document_no: nextNo }, select: { id: true } })) {

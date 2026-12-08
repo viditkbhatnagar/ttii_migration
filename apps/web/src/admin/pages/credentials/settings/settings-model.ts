@@ -241,7 +241,8 @@ export function savesNewVersion(tab: SettingTab, row: ConfigRow | SeriesRow | nu
 
 export function numberExample(f: Pick<SettingForm, 'prefix' | 'year' | 'padding' | 'nextNumber'>): string {
   const pad = Math.min(12, Math.max(1, Math.trunc(Number(f.padding)) || 1));
-  return `${f.prefix || 'PREFIX'}/${f.year || 'YYYY'}/${String(Math.max(1, Math.trunc(Number(f.nextNumber)) || 1)).padStart(pad, '0')}`;
+  // Same format as the API's formatDocumentNo: PREFIX-YYYY-NNNN (Naji 2026-12-09).
+  return `${(f.prefix.trim() || 'PREFIX').replace(/\//g, '-')}-${f.year || 'YYYY'}-${String(Math.max(1, Math.trunc(Number(f.nextNumber)) || 1)).padStart(pad, '0')}`;
 }
 
 export function dmyOf(ymd: string): string {

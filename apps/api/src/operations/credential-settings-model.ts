@@ -1,3 +1,4 @@
+import { formatDocumentNo } from './credential-issue-model.js';
 import {
   BINARY_COMPONENTS, COMPONENT_TYPES, DEFAULT_DELIVERY_SETTINGS, DELIVERY_MODES, DOC_TYPES, LEVELS, PRINT_FIELDS, RULE_PRESETS,
   type ComponentType, type CourierData, type DeliveryMode, type DeliverySettingsData, type DocType, type GradeBand,
@@ -165,9 +166,9 @@ export function parseSeriesInput(raw: Raw): Parsed<SeriesInput> {
   return ok({ docType, prefix, year, padding, nextNumber, resetYearly: bool(raw.reset_yearly, true) });
 }
 
-/** `{prefix}/{year}/{padded next}` — the example shown in the table and editor. */
+/** The next number exactly as it will print (PREFIX-YYYY-NNNN) — the example shown in the table and editor. */
 export function numberExample(s: { prefix: string; year: number; padding: number; nextNumber: number }): string {
-  return `${s.prefix}/${s.year}/${String(s.nextNumber).padStart(s.padding, '0')}`;
+  return formatDocumentNo(s.prefix, s.year, s.nextNumber, s.padding);
 }
 
 // ── Signatories ──────────────────────────────────────────────────────────────

@@ -8,14 +8,16 @@ import type { DocType, DocumentStatus } from './credential-types.js';
 
 // ── Numbers and verification IDs ─────────────────────────────────────────────
 export const DEFAULT_SERIES_PREFIX: Record<DocType, string> = {
-  certificate: 'TTII/CERT',
-  marksheet: 'TTII/MARK',
-  provisional: 'TTII/PROV',
-  transcript: 'TTII/TRANS',
+  certificate: 'TTII-CERT',
+  marksheet: 'TTII-MARK',
+  provisional: 'TTII-PROV',
+  transcript: 'TTII-TRANS',
 };
 
+/** PREFIX-YYYY-NNNN (Naji 2026-12-09: '-' instead of '/'; a '/' typed in the prefix prints as '-' too). */
 export function formatDocumentNo(prefix: string, year: number, next: number, padding: number): string {
-  return `${prefix || 'TTII/DOC'}/${year}/${String(next).padStart(Math.min(Math.max(padding, 1), 12), '0')}`;
+  const head = (prefix.trim() || 'TTII-DOC').replace(/\//g, '-');
+  return `${head}-${year}-${String(next).padStart(Math.min(Math.max(padding, 1), 12), '0')}`;
 }
 
 /** Correction number: the base number without any -R<n> suffix, plus -R<previous version>. */

@@ -15,8 +15,9 @@ const missingTable = Object.assign(new Error('The table `credential_config` does
 
 interface Cfg { id: number; category: string; name: string; offering_id: number | null; version: number; effective_from: Date | null; is_active: boolean; data: string | null; deleted_at: Date | null; updated_at: Date | null; created_at: Date | null }
 
-type DocWhere = { document_no?: string | { startsWith: string }; doc_type?: string; snapshot?: { contains: string } };
+type DocWhere = { document_no?: string | { startsWith: string }; doc_type?: string; snapshot?: { contains: string }; OR?: DocWhere[] };
 function docMatches(d: { document_no: string; doc_type?: string; snapshot?: string }, w: DocWhere): boolean {
+  if (w.OR && !w.OR.some((alt) => docMatches(d, alt))) return false;
   if (w.doc_type !== undefined && (d.doc_type ?? 'certificate') !== w.doc_type) return false;
   if (typeof w.document_no === 'string' && d.document_no !== w.document_no) return false;
   if (typeof w.document_no === 'object' && !d.document_no.startsWith(w.document_no.startsWith)) return false;
@@ -217,11 +218,11 @@ describe('templates: versioning by name, validation', () => {
 });
 
 describe('number series, signatories, grading, hold reasons, couriers', () => {
-  test('one series per document type; example is prefix/year/padded', async () => {
+  test('one series per document type; example is PREFIX-YYYY-padded (Naji 2026-12-09: dashes)', async () => {
     const w = world();
     const first = await w.service.saveSeries(1, { doc_type: 'certificate', prefix: 'TTII/CERT', year: 2026, padding: 6, next_number: 12, reset_yearly: true });
     expect(first.status).toBe(1);
-    expect((await w.service.listSeries()).rows[0]?.example).toBe('TTII/CERT/2026/000012');
+    expect((await w.service.listSeries()).rows[0]?.example).toBe('TTII-CERT-2026-000012');
     const dup = await w.service.saveSeries(1, { doc_type: 'certificate', prefix: 'X', year: 2026, padding: 6, next_number: 1 });
     expect(dup).toEqual({ status: 0, message: 'A number series already exists for this document type.' });
     const edit = await w.service.saveSeries(1, { id: first.data!.id, doc_type: 'certificate', prefix: 'TTII/C2', year: 2026, padding: 4, next_number: 1 });
@@ -236,8 +237,15 @@ describe('number series, signatories, grading, hold reasons, couriers', () => {
     const w = world({ docs: [{ offering_id: 1, document_no: 'TTII/CERT/2026/000005' }] });
     const clash = await w.service.saveSeries(1, { doc_type: 'certificate', prefix: 'TTII/CERT', year: 2026, padding: 6, next_number: 5 });
     expect(clash.status).toBe(0);
-    expect(clash.message).toContain('Number 5 has already been issued for TTII/CERT/2026');
+    expect(clash.message).toContain('Number 5 has already been issued for TTII-CERT-2026');
     expect((await w.service.saveSeries(1, { doc_type: 'certificate', prefix: 'TTII/CERT', year: 2026, padding: 6, next_number: 6 })).status).toBe(1);
+  });
+
+  test('new dashed numbers (TI-CER-2026-0003) count as issued too', async () => {
+    const w = world({ docs: [{ offering_id: 1, document_no: 'TI-CER-2026-0003' }, { offering_id: 1, document_no: 'TI-CER-2026-0002-R1' }] });
+    const below = await w.service.saveSeries(1, { doc_type: 'certificate', prefix: 'TI-CER', year: 2026, padding: 4, next_number: 3 });
+    expect(below).toMatchObject({ status: 0, message: 'Number 3 has already been issued for TI-CER-2026. Set the next number above 3.' });
+    expect((await w.service.saveSeries(1, { doc_type: 'certificate', prefix: 'TI-CER', year: 2026, padding: 4, next_number: 4 })).status).toBe(1);
   });
 
   test('signatory needs an image and valid-to not before valid-from', () => {
@@ -270,7 +278,7 @@ describe('number series, signatories, grading, hold reasons, couriers', () => {
     const w = world({ docs: [{ offering_id: 1, document_no: 'TTII/CERT/2026/000020' }, { offering_id: 1, document_no: 'TTII/CERT/2026/000007-R1' }] });
     const below = await w.service.saveSeries(1, { doc_type: 'certificate', prefix: 'TTII/CERT', year: 2026, padding: 6, next_number: 15 });
     expect(below.status).toBe(0);
-    expect(below.message).toBe('Number 20 has already been issued for TTII/CERT/2026. Set the next number above 20.');
+    expect(below.message).toBe('Number 20 has already been issued for TTII-CERT-2026. Set the next number above 20.');
     // another year is a different sequence
     const created = await w.service.saveSeries(1, { doc_type: 'certificate', prefix: 'TTII/CERT', year: 2027, padding: 6, next_number: 1 });
     expect(created.status).toBe(1);

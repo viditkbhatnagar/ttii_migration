@@ -67,7 +67,8 @@ describe('settings payloads', () => {
   });
 
   test('number series example and the default grading scheme shape', () => {
-    expect(numberExample({ prefix: 'TTII/CERT', year: '2026', padding: '6', nextNumber: '1' })).toBe('TTII/CERT/2026/000001');
+    expect(numberExample({ prefix: 'TTII/CERT', year: '2026', padding: '6', nextNumber: '1' })).toBe('TTII-CERT-2026-000001');
+    expect(numberExample({ prefix: 'TI-CER', year: '2026', padding: '4', nextNumber: '2' })).toBe('TI-CER-2026-0002');
     const grading = buildPayload('grading', { ...emptyForm(), name: 'S' }, null);
     expect((grading.data as { bands: Array<{ grade: string }> }).bands.map((b) => b.grade)).toEqual(['O', 'A+', 'A', 'B+', 'B', 'C', 'F']);
   });
