@@ -51,6 +51,7 @@ import { isTrackableMaterial, playerColumns, wantsWideLayout } from './learning-
 import { toEmbeddableVideoUrl } from '../../lib/video-embed.js';
 import { RecommendedCourseCard } from '../../components/RecommendedCourseCard.js';
 import { EnrollPathModal } from '../../components/EnrollPathModal.js';
+import { STUDENT_SELF_ENROL_ENABLED } from '../../self-enrol.js';
 import { httpUrlOrEmpty } from '../../../lib/safe-url.js';
 
 // Map file type → icon. Naji 2026-05-04 / 05-05: every content type
@@ -1068,7 +1069,7 @@ export default function StudentLearningPage({ api, session, onNavigate }: Studen
                   key={cat.id}
                   course={cat}
                   onMore={() => onNavigate(`/student/course-detail?courseId=${cat.id}`)}
-                  onEnroll={() => setEnrollCourse(cat)}
+                  onEnroll={STUDENT_SELF_ENROL_ENABLED ? () => setEnrollCourse(cat) : undefined}
                 />
               );
             })}

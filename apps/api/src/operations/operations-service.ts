@@ -37,6 +37,12 @@ import { liveClassJoinWindowFromStrings, IMPORTED_LIVE_SESSION_PLATFORM } from '
 import type { TeamsHostCandidate, TeamsHostSelection, TeamsMeetingAttempt } from '../integrations/teams-scheduling.js';
 import type { TeamsMeetingService } from '../integrations/teams-meeting-service.js';
 
+// Naji 2026-12-09: learners may not join another programme from their portal
+// "for the time being" (the self requests filled the Lead stage). The portal hides
+// its Enrol buttons (apps/web/src/student/self-enrol.ts); this refuses the request
+// itself so an old cached page cannot create a lead either.
+const STUDENT_SELF_ENROL_REQUESTS_OPEN = false;
+
 /** One fund request may not exceed 10,00,000 (security review 2026-10-22). */
 const MAX_FUND_REQUEST_AMOUNT = 1_000_000;
 
@@ -11978,6 +11984,9 @@ export class OperationsService {
     studentUserId: string,
     courseId: string,
   ): Promise<Record<string, unknown>> {
+    if (!STUDENT_SELF_ENROL_REQUESTS_OPEN) {
+      return { status: 0, message: 'To join this programme, please contact the TTII admissions team.' };
+    }
     const courseIdInt = toNullableIntId(courseId);
     if (!courseIdInt) return { status: 0, message: 'Course is required.' };
 

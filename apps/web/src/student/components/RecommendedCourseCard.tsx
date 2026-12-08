@@ -43,7 +43,8 @@ const TAG_STYLE: Record<string, { icon: LucideIcon; className: string }> = {
 interface RecommendedCourseCardProps {
   course: RecommendedCourse;
   onMore: () => void;
-  onEnroll: () => void;
+  /** Omitted while learner self-enrolment is switched off: the card shows More Info only. */
+  onEnroll?: (() => void) | undefined;
 }
 
 /**
@@ -111,13 +112,15 @@ export function RecommendedCourseCard({ course, onMore, onEnroll }: RecommendedC
             <Info aria-hidden="true" className="mr-1 size-3.5" />
             More Info
           </Button>
-          <Button
-            onClick={onEnroll}
-            className="h-9 flex-1 rounded-xl bg-student-primary px-2 text-xs font-semibold text-white hover:bg-student-primary/90"
-          >
-            <UserPlus aria-hidden="true" className="mr-1 size-3.5" />
-            Enrol
-          </Button>
+          {onEnroll ? (
+            <Button
+              onClick={onEnroll}
+              className="h-9 flex-1 rounded-xl bg-student-primary px-2 text-xs font-semibold text-white hover:bg-student-primary/90"
+            >
+              <UserPlus aria-hidden="true" className="mr-1 size-3.5" />
+              Enrol
+            </Button>
+          ) : null}
         </div>
       </div>
     </div>

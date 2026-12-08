@@ -92,3 +92,17 @@ describe('Enrollments page (listAdminEnrollments)', () => {
     expect(rows[0]).toMatchObject({ course_offering: 'Diploma in Montessori Teacher Training - July 2026' });
   });
 });
+
+describe('learner self-enrolment (Naji 2026-12-09: switched off for now)', () => {
+  test('a request from the student portal is refused and no lead is created', async () => {
+    let created = 0;
+    const prisma = {
+      users: { findFirst: async () => ({ id: 244, name: 'SARANYA S', email: '', user_email: 's@example.com', phone: '9800000000', country_code: '91' }) },
+      enrol: { findFirst: async () => null },
+      applications: { findFirst: async () => null, create: async () => { created += 1; return { id: 1 }; } },
+    } as unknown as PrismaClient;
+    const res = await new OperationsService(prisma).requestEnrolmentByStudent('244', '25');
+    expect(res).toMatchObject({ status: 0, message: expect.stringContaining('contact the TTII admissions team') as unknown });
+    expect(created).toBe(0);
+  });
+});

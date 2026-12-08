@@ -10,8 +10,6 @@ import type { AdminPageProps } from '../../routing/admin-routes.js';
 import { useAdminPageData } from '../../shared/hooks/useAdminPageData.js';
 import { asString } from '../../shared/utils/admin-data-utils.js';
 import { FileUpload } from '../../shared/components/FileUpload.js';
-// Naji UAT 2026-05-16 — title-case name-like fields on blur.
-import { titleCaseOnBlur } from '@/lib/text-format';
 import { Field, SELECT_CLASS as selectClass, TEXTAREA_CLASS as textareaClass } from './catalog-ui.js';
 
 // Add / Edit Course in Naji's design (CoursesModule › AddCourseForm, TTII
@@ -310,7 +308,8 @@ export default function AddCoursePage({ api, session, onNavigate }: AdminPagePro
             <Input id="course-code" value={form.course_code} onChange={(e) => set('course_code', e.target.value)} placeholder="e.g. PGDTT-001" />
           </Field>
           <Field label="Course Title" htmlFor="course-title" required>
-            <Input id="course-title" value={form.title} onChange={(e) => set('title', e.target.value)} onBlur={titleCaseOnBlur((value) => set('title', value))} placeholder="Enter course title" />
+            <Input id="course-title" value={form.title} onChange={(e) => set('title', e.target.value)} placeholder="Enter course title" />
+            {/* Saved exactly as typed (Naji 2026-12-09: "AI", not "Ai"); no title-casing on blur. */}
           </Field>
           <Field label="Course Short Name" htmlFor="course-short" required>
             <Input id="course-short" value={form.short_name} onChange={(e) => set('short_name', e.target.value)} placeholder="e.g. PGDM" />

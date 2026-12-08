@@ -19,6 +19,7 @@ import type {
 } from '../../student-portal-api.js';
 import type { StudentPageProps } from '../../routing/student-routes.js';
 import { EnrollPathModal } from '../../components/EnrollPathModal.js';
+import { STUDENT_SELF_ENROL_ENABLED } from '../../self-enrol.js';
 import { RecommendedCourseCard } from '../../components/RecommendedCourseCard.js';
 
 /* ─── Constants ──────────────────────────────────────────────── */
@@ -751,7 +752,7 @@ export default function StudentDashboardPage({ api, session, onNavigate }: Stude
                 key={course.id}
                 course={course}
                 onMore={() => onNavigate(`/student/course-detail?courseId=${course.id}`)}
-                onEnroll={() => setEnrollCourse(course)}
+                onEnroll={STUDENT_SELF_ENROL_ENABLED ? () => setEnrollCourse(course) : undefined}
               />
             ))}
           </div>

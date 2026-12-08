@@ -25,6 +25,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { StudentLoader } from '@/student/components/StudentLoader';
 import { EnrollPathModal, type EnrollCourse } from '../../components/EnrollPathModal.js';
+import { SELF_ENROL_CLOSED_MESSAGE, STUDENT_SELF_ENROL_ENABLED } from '../../self-enrol.js';
 import type { StudentPageProps } from '../../routing/student-routes.js';
 import { asString, asNumber, formatCurrency } from '../../../admin/shared/utils/admin-data-utils.js';
 
@@ -375,12 +376,16 @@ export default function StudentCourseDetailPage({ api, session, onNavigate }: St
               <p className="text-xs text-student-muted">incl. all taxes</p>
             ) : null}
 
-            <Button
-              onClick={openEnrol}
-              className="mt-4 w-full rounded-xl bg-gradient-to-br from-student-primary to-student-accent text-white shadow-sm hover:opacity-95"
-            >
-              <UserPlus aria-hidden="true" className="mr-2 size-4" /> Enrol Now
-            </Button>
+            {STUDENT_SELF_ENROL_ENABLED ? (
+              <Button
+                onClick={openEnrol}
+                className="mt-4 w-full rounded-xl bg-gradient-to-br from-student-primary to-student-accent text-white shadow-sm hover:opacity-95"
+              >
+                <UserPlus aria-hidden="true" className="mr-2 size-4" /> Enrol Now
+              </Button>
+            ) : (
+              <p className="mt-4 rounded-xl bg-student-primary/5 px-3 py-2.5 text-sm text-student-text">{SELF_ENROL_CLOSED_MESSAGE}</p>
+            )}
 
             {features.length > 0 ? (
               <ul className="mt-5 space-y-2.5 border-t border-slate-100 pt-5 text-sm text-slate-600">
