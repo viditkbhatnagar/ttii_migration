@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, type ReactNode } from 'react';
 import {
   Award,
   BookOpen,
@@ -32,7 +32,7 @@ import { cn } from '@/lib/utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAdminLayout } from './AdminLayoutContext.js';
 import { filterCredentialNav, type CredentialPermissions } from '../pages/credentials/credential-permissions.js';
-import { findActiveNavIds, getNavTreeForRole, isNavGroup, type AdminNavEntry, type AdminNavGroup, type AdminNavItem } from '../routing/admin-nav-tree.js';
+import { findActiveNavIds, getNavTreeForRole, isNavGroup, sectionHeadings, type AdminNavGroup, type AdminNavItem } from '../routing/admin-nav-tree.js';
 
 // Naji's AdminSidebar (2026-10-12): a white card rail, brand tile + collapse
 // toggle on top, rounded-xl items with a soft primary active state, and a
@@ -236,6 +236,20 @@ function BrandBlock({ collapsed, onToggleCollapse, onClose }: {
   );
 }
 
+/** A section label between top-level entries; on the collapsed rail it shrinks to a divider. */
+function SidebarSectionHeading({ label, collapsed }: { label: string; collapsed: boolean }) {
+  if (collapsed) {
+    return (
+      <li role="separator" aria-label={label} className="mx-auto my-2 h-px w-8 bg-border" />
+    );
+  }
+  return (
+    <li role="presentation" className="px-3 pb-1 pt-5 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/80 select-none">
+      {label}
+    </li>
+  );
+}
+
 function SidebarContent({ pathname, roleId, credentialPermissions, collapsed, onNavigate, onToggleCollapse, onClose }: {
   pathname: string;
   roleId: number;
@@ -274,29 +288,31 @@ function SidebarContent({ pathname, roleId, credentialPermissions, collapsed, on
         <BrandBlock collapsed={collapsed} onToggleCollapse={onToggleCollapse} onClose={onClose} />
         <nav aria-label="Admin sections" className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-4">
           <ul className="space-y-0.5">
-            {navTree.map((entry: AdminNavEntry) =>
-              isNavGroup(entry) ? (
-                <SidebarGroup
-                  key={entry.id}
-                  group={entry}
-                  activeItemId={activeItemId}
-                  collapsed={collapsed}
-                  expanded={expandedGroups.has(entry.id)}
-                  onToggle={() => onGroupClick(entry.id)}
-                  onNavigate={onNavigate}
-                />
-              ) : (
-                <li key={entry.id}>
-                  <SidebarItem
-                    item={entry}
-                    icon={entry.icon}
-                    isActive={entry.id === activeItemId}
+            {sectionHeadings(navTree).map(({ entry, heading }) => (
+              <Fragment key={entry.id}>
+                {heading ? <SidebarSectionHeading label={heading} collapsed={collapsed} /> : null}
+                {isNavGroup(entry) ? (
+                  <SidebarGroup
+                    group={entry}
+                    activeItemId={activeItemId}
                     collapsed={collapsed}
+                    expanded={expandedGroups.has(entry.id)}
+                    onToggle={() => onGroupClick(entry.id)}
                     onNavigate={onNavigate}
                   />
-                </li>
-              ),
-            )}
+                ) : (
+                  <li>
+                    <SidebarItem
+                      item={entry}
+                      icon={entry.icon}
+                      isActive={entry.id === activeItemId}
+                      collapsed={collapsed}
+                      onNavigate={onNavigate}
+                    />
+                  </li>
+                )}
+              </Fragment>
+            ))}
           </ul>
         </nav>
       </div>

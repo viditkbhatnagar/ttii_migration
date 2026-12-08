@@ -8,18 +8,37 @@ export interface AdminNavGroup {
   id: string;
   label: string;
   icon: string;
+  /** Sidebar section heading this top-level entry sits under; absent for entries above the first heading. */
+  section?: string;
   children: AdminNavItem[];
 }
 
-export type AdminNavEntry = (AdminNavItem & { icon: string }) | AdminNavGroup;
+export type AdminNavEntry = (AdminNavItem & { icon: string; section?: string }) | AdminNavGroup;
 
 export function isNavGroup(entry: AdminNavEntry): entry is AdminNavGroup {
   return 'children' in entry;
 }
 
+/**
+ * Pairs each entry with the section heading to print above it: the entry's section when it differs
+ * from the previous entry's, otherwise null. Works on a filtered tree too (a section whose entries
+ * were all removed simply prints no heading).
+ */
+export function sectionHeadings(tree: readonly AdminNavEntry[]): Array<{ entry: AdminNavEntry; heading: string | null }> {
+  return tree.map((entry, i) => {
+    const section = entry.section ?? null;
+    const previous = i > 0 ? (tree[i - 1]?.section ?? null) : null;
+    return { entry, heading: section !== null && section !== previous ? section : null };
+  });
+}
+
+// Sidebar sections (Naji 2026-12-08, "group it like Upcarrera Skills LMS"): each top-level entry
+// carries a `section`; the sidebar prints a heading where the section changes, so the entries of one
+// section must stay next to each other (sectionHeadings below, guarded by admin-nav-tree.test.ts).
 export const ADMIN_NAV_TREE: readonly AdminNavEntry[] = [
   { id: 'dashboard', label: 'Dashboard', href: '/admin/dashboard/index', icon: 'LayoutDashboard' },
   {
+    section: 'Learners',
     id: 'learner-management',
     label: 'Learner Management',
     icon: 'GraduationCap',
@@ -30,62 +49,7 @@ export const ADMIN_NAV_TREE: readonly AdminNavEntry[] = [
     ],
   },
   {
-    id: 'centres',
-    label: 'Centres',
-    icon: 'Building2',
-    children: [
-      // Order: Naji's 2026-10-22 prototype. His "Applications" and "Centre
-      // Offerings" entries are held until he settles the centre application
-      // payment flow and what a centre offering is.
-      { id: 'centre-dashboard', label: 'Centre Dashboard', href: '/admin/centres/dashboard' },
-      { id: 'centre-onboarding', label: 'Centre Onboarding', href: '/admin/centres/onboarding' },
-      { id: 'centre-directory', label: 'Centre Directory', href: '/admin/centres/index' },
-      { id: 'centre-affiliation', label: 'Affiliation & Agreements', href: '/admin/centres/affiliation' },
-      { id: 'centre-cohorts', label: 'Centre Cohorts', href: '/admin/centres/cohorts' },
-      { id: 'wallet-status', label: 'Wallet & Payment', href: '/admin/wallet/index' },
-      { id: 'chat-support', label: 'Chat Support', href: '/admin/chat_support' },
-    ],
-  },
-  // Naji 2026-06-30 — Resources + Training Videos pulled out of the Centres
-  // group into their own top-level sidebar modules. Training videos uploaded
-  // here sync to the counsellor, centre and associate portals (shared
-  // training_videos table).
-  { id: 'resources', label: 'Resources', href: '/admin/resources/index', icon: 'FolderOpen' },
-  { id: 'training-videos', label: 'Training Videos', href: '/admin/training_videos', icon: 'PlayCircle' },
-  {
-    id: 'courses',
-    label: 'Courses',
-    icon: 'BookOpen',
-    // Order locked by Naji 2026-04-30: Course Offerings first, then
-    // Program → Course → Subject → Lessons → Content Library.
-    // Naji UAT 2026-05-22 — certification stack moved into its own
-    // top-level "Partner Management" group below; Completion Policies
-    // + Certificates stay under Courses since they target the
-    // students/courses (not the partners).
-    children: [
-      { id: 'offerings', label: 'Course Offerings', href: '/admin/offerings/index' },
-      { id: 'programs', label: 'Programs', href: '/admin/programs/index' },
-      { id: 'course-directory', label: 'Courses', href: '/admin/course/index' },
-      { id: 'subjects', label: 'Subjects', href: '/admin/subjects/index' },
-      { id: 'lessons', label: 'Lessons', href: '/admin/course_new/index' },
-      { id: 'content-library', label: 'Content Library', href: '/admin/content-library/index' },
-      { id: 'completion-policies', label: 'Completion Policies', href: '/admin/completion-policies/index' },
-      { id: 'certificates', label: 'Certificates', href: '/admin/certificates/index' },
-    ],
-  },
-  {
-    // Naji UAT 2026-05-22 — Partner Management is its own top-level
-    // group so the partner stack (org-level) stays separated from
-    // the course curriculum stack.
-    id: 'partner-management',
-    label: 'Partner Management',
-    icon: 'Award',
-    children: [
-      { id: 'certification-partners', label: 'Certification Partners', href: '/admin/certification-partners/index' },
-      { id: 'certificate-combinations', label: 'Certificate Combinations', href: '/admin/certificate-combinations/index' },
-    ],
-  },
-  {
+    section: 'Learners',
     id: 'cohorts-management',
     label: 'Cohorts Management',
     icon: 'Users',
@@ -113,6 +77,7 @@ export const ADMIN_NAV_TREE: readonly AdminNavEntry[] = [
     ],
   },
   {
+    section: 'Learners',
     id: 'fee-information',
     label: 'Fee Information',
     icon: 'IndianRupee',
@@ -128,46 +93,31 @@ export const ADMIN_NAV_TREE: readonly AdminNavEntry[] = [
     ],
   },
   {
-    id: 'instructors',
-    label: 'Instructors',
-    icon: 'UserCheck',
+    section: 'Academics',
+    id: 'courses',
+    label: 'Courses',
+    icon: 'BookOpen',
+    // Order locked by Naji 2026-04-30: Course Offerings first, then
+    // Program → Course → Subject → Lessons → Content Library.
+    // Naji UAT 2026-05-22 — certification stack moved into its own
+    // top-level "Partner Management" group below; Completion Policies
+    // + Certificates stay under Courses since they target the
+    // students/courses (not the partners).
     children: [
-      { id: 'instructors-directory', label: 'Instructors Directory', href: '/admin/instructor/index' },
-    ],
-  },
-  // Naji's sidebar (2026-10-12): the old "Users", "Counsellors" and
-  // "Associates" groups became "Counsellor Management" and "Associate
-  // Management" here, right after Instructors, and "Administration" (User
-  // Management, Roles & Permissions, Audit Logs) just above Settings.
-  // Item ids must stay unique across the WHOLE tree: the sidebar highlights by
-  // item id, so a second 'dashboard' would also light up the top-level one.
-  {
-    id: 'counsellor-management',
-    label: 'Counsellor Management',
-    icon: 'Headphones',
-    children: [
-      { id: 'counsellors-directory', label: 'Counsellors', href: '/admin/counsellor/index' },
-      { id: 'counsellor-teams', label: 'Teams', href: '/admin/teams/index' },
-      { id: 'counsellor-groups', label: 'Groups', href: '/admin/groups/index' },
-      { id: 'counsellor-target', label: 'Targets', href: '/admin/counsellor_target/index' },
-    ],
-  },
-  {
-    id: 'associate-management',
-    label: 'Associate Management',
-    icon: 'Handshake',
-    children: [
-      { id: 'associates-dashboard', label: 'Dashboard', href: '/admin/associates/dashboard' },
-      { id: 'associates-directory', label: 'Associates', href: '/admin/associates/index' },
-      { id: 'associates-onboarding', label: 'Onboarding', href: '/admin/associates/onboarding' },
-      { id: 'associates-students', label: 'Associate Students', href: '/admin/associates/students' },
-      { id: 'associates-commissions', label: 'Commissions', href: '/admin/associates/commissions' },
-      { id: 'associates-communications', label: 'Communications', href: '/admin/associates/communications' },
+      { id: 'offerings', label: 'Course Offerings', href: '/admin/offerings/index' },
+      { id: 'programs', label: 'Programs', href: '/admin/programs/index' },
+      { id: 'course-directory', label: 'Courses', href: '/admin/course/index' },
+      { id: 'subjects', label: 'Subjects', href: '/admin/subjects/index' },
+      { id: 'lessons', label: 'Lessons', href: '/admin/course_new/index' },
+      { id: 'content-library', label: 'Content Library', href: '/admin/content-library/index' },
+      { id: 'completion-policies', label: 'Completion Policies', href: '/admin/completion-policies/index' },
+      { id: 'certificates', label: 'Certificates', href: '/admin/certificates/index' },
     ],
   },
   // CRM, AI Mentor, Circulars: hidden on Naji's request 2026-05-07.
   // Routes still registered so deep links + future re-enable work.
   {
+    section: 'Academics',
     id: 'content-library',
     label: 'Content Library',
     icon: 'Library',
@@ -177,6 +127,7 @@ export const ADMIN_NAV_TREE: readonly AdminNavEntry[] = [
     ],
   },
   {
+    section: 'Academics',
     id: 'exam',
     label: 'Exam',
     icon: 'FileText',
@@ -193,9 +144,22 @@ export const ADMIN_NAV_TREE: readonly AdminNavEntry[] = [
       { id: 'student-eligibility', label: 'Student Eligibility', href: '/admin/exam/eligibility/index' },
     ],
   },
+  {
+    section: 'Academics',
+    id: 'entrance-exam',
+    label: 'Entrance Exam',
+    icon: 'ClipboardCheck',
+    children: [
+      { id: 'ee-registrations', label: 'Registrations', href: '/admin/entrance_exam/registrations' },
+      { id: 'ee-exams', label: 'Entrance Exams', href: '/admin/entrance_exam/index' },
+      { id: 'ee-results', label: 'Exam Results', href: '/admin/entrance_exam/results' },
+      { id: 'ee-add', label: 'Add Entrance', href: '/admin/entrance_exam/add' },
+    ],
+  },
   // Naji 2026-11-14 — Credential Manager (his order). Pages are permission-
   // gated server-side; the sidebar shows them to Admin/Subadmin.
   {
+    section: 'Academics',
     id: 'credential-manager',
     label: 'Credential Manager',
     icon: 'FileSignature',
@@ -212,19 +176,87 @@ export const ADMIN_NAV_TREE: readonly AdminNavEntry[] = [
   // "Documents Manager" (Requests / Documents Issued / Documents Delivery) was removed from the sidebar
   // (QA CM-15): the three pages are stubs (their API returns no rows, there is no table behind them) and
   // overlap the Credential Manager. Their routes in admin-routes.ts still resolve so old links do not 404.
-  { id: 'events', label: 'Events', href: '/admin/events/index', icon: 'CalendarDays' },
   {
-    id: 'entrance-exam',
-    label: 'Entrance Exam',
-    icon: 'ClipboardCheck',
+    section: 'Partners & Team',
+    id: 'centres',
+    label: 'Centres',
+    icon: 'Building2',
     children: [
-      { id: 'ee-registrations', label: 'Registrations', href: '/admin/entrance_exam/registrations' },
-      { id: 'ee-exams', label: 'Entrance Exams', href: '/admin/entrance_exam/index' },
-      { id: 'ee-results', label: 'Exam Results', href: '/admin/entrance_exam/results' },
-      { id: 'ee-add', label: 'Add Entrance', href: '/admin/entrance_exam/add' },
+      // Order: Naji's 2026-10-22 prototype. His "Applications" and "Centre
+      // Offerings" entries are held until he settles the centre application
+      // payment flow and what a centre offering is.
+      { id: 'centre-dashboard', label: 'Centre Dashboard', href: '/admin/centres/dashboard' },
+      { id: 'centre-onboarding', label: 'Centre Onboarding', href: '/admin/centres/onboarding' },
+      { id: 'centre-directory', label: 'Centre Directory', href: '/admin/centres/index' },
+      { id: 'centre-affiliation', label: 'Affiliation & Agreements', href: '/admin/centres/affiliation' },
+      { id: 'centre-cohorts', label: 'Centre Cohorts', href: '/admin/centres/cohorts' },
+      { id: 'wallet-status', label: 'Wallet & Payment', href: '/admin/wallet/index' },
+      { id: 'chat-support', label: 'Chat Support', href: '/admin/chat_support' },
     ],
   },
   {
+    section: 'Partners & Team',
+    // Naji UAT 2026-05-22 — Partner Management is its own top-level
+    // group so the partner stack (org-level) stays separated from
+    // the course curriculum stack.
+    id: 'partner-management',
+    label: 'Partner Management',
+    icon: 'Award',
+    children: [
+      { id: 'certification-partners', label: 'Certification Partners', href: '/admin/certification-partners/index' },
+      { id: 'certificate-combinations', label: 'Certificate Combinations', href: '/admin/certificate-combinations/index' },
+    ],
+  },
+  {
+    section: 'Partners & Team',
+    id: 'instructors',
+    label: 'Instructors',
+    icon: 'UserCheck',
+    children: [
+      { id: 'instructors-directory', label: 'Instructors Directory', href: '/admin/instructor/index' },
+    ],
+  },
+  // Naji's sidebar (2026-10-12): the old "Users", "Counsellors" and
+  // "Associates" groups became "Counsellor Management" and "Associate
+  // Management" here, right after Instructors, and "Administration" (User
+  // Management, Roles & Permissions, Audit Logs) just above Settings.
+  // Item ids must stay unique across the WHOLE tree: the sidebar highlights by
+  // item id, so a second 'dashboard' would also light up the top-level one.
+  {
+    section: 'Partners & Team',
+    id: 'counsellor-management',
+    label: 'Counsellor Management',
+    icon: 'Headphones',
+    children: [
+      { id: 'counsellors-directory', label: 'Counsellors', href: '/admin/counsellor/index' },
+      { id: 'counsellor-teams', label: 'Teams', href: '/admin/teams/index' },
+      { id: 'counsellor-groups', label: 'Groups', href: '/admin/groups/index' },
+      { id: 'counsellor-target', label: 'Targets', href: '/admin/counsellor_target/index' },
+    ],
+  },
+  {
+    section: 'Partners & Team',
+    id: 'associate-management',
+    label: 'Associate Management',
+    icon: 'Handshake',
+    children: [
+      { id: 'associates-dashboard', label: 'Dashboard', href: '/admin/associates/dashboard' },
+      { id: 'associates-directory', label: 'Associates', href: '/admin/associates/index' },
+      { id: 'associates-onboarding', label: 'Onboarding', href: '/admin/associates/onboarding' },
+      { id: 'associates-students', label: 'Associate Students', href: '/admin/associates/students' },
+      { id: 'associates-commissions', label: 'Commissions', href: '/admin/associates/commissions' },
+      { id: 'associates-communications', label: 'Communications', href: '/admin/associates/communications' },
+    ],
+  },
+  // Naji 2026-06-30 — Resources + Training Videos pulled out of the Centres
+  // group into their own top-level sidebar modules. Training videos uploaded
+  // here sync to the counsellor, centre and associate portals (shared
+  // training_videos table).
+  { section: 'Resources', id: 'resources', label: 'Resources', href: '/admin/resources/index', icon: 'FolderOpen' },
+  { section: 'Resources', id: 'training-videos', label: 'Training Videos', href: '/admin/training_videos', icon: 'PlayCircle' },
+  { section: 'Resources', id: 'events', label: 'Events', href: '/admin/events/index', icon: 'CalendarDays' },
+  {
+    section: 'System',
     id: 'administration',
     label: 'Administration',
     icon: 'ShieldCheck',
@@ -235,6 +267,7 @@ export const ADMIN_NAV_TREE: readonly AdminNavEntry[] = [
     ],
   },
   {
+    section: 'System',
     id: 'settings',
     label: 'Settings',
     icon: 'Settings',
