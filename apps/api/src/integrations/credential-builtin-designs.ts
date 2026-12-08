@@ -5,7 +5,7 @@
  */
 
 import type { CredentialDesignAssets } from './credential-design-assets.js';
-import { renderDesignedCredential, type DesignId, type DesignInput } from './credential-design-pdf.js';
+import { fontsCover, renderDesignedCredential, type DesignId, type DesignInput } from './credential-design-pdf.js';
 
 export interface BuiltInTemplateView {
   id: DesignId;
@@ -21,7 +21,8 @@ export interface BuiltInTemplateView {
 
 const NOTE = 'Used automatically when no custom template applies.';
 const BUILT_IN: ReadonlyArray<Pick<BuiltInTemplateView, 'id' | 'name' | 'docType' | 'appliesTo'>> = [
-  { id: 'ttii-certificate', name: 'TTII Certificate (built-in design)', docType: 'certificate', appliesTo: 'All TTII courses' },
+  { id: 'ttii-certificate', name: 'TTII Certificate (built-in design)', docType: 'certificate', appliesTo: 'Levels: Diploma, PG Diploma, Degree' },
+  { id: 'ttii-certificate-completion', name: 'TTII Certificate of Completion (built-in design)', docType: 'certificate', appliesTo: 'Level: Certificate (AI / STEM courses)' },
   { id: 'ttii-marksheet-diploma', name: 'TTII Marksheet - Diploma (built-in design)', docType: 'marksheet', appliesTo: 'Levels: Diploma, Certificate, Degree' },
   { id: 'ttii-marksheet-pg-diploma', name: 'TTII Marksheet - PG Diploma (built-in design)', docType: 'marksheet', appliesTo: 'Level: PG Diploma' },
 ];
@@ -35,7 +36,7 @@ export async function listBuiltInTemplates(assets: CredentialDesignAssets): Prom
   const fonts = await assets.fonts().catch(() => null);
   return Promise.all(BUILT_IN.map(async (b) => {
     const artwork = await assets.artwork(b.id).catch(() => null);
-    return { ...b, builtIn: true as const, active: true as const, available: !!artwork && !!fonts, note: NOTE };
+    return { ...b, builtIn: true as const, active: true as const, available: !!artwork && fontsCover(b.id, fonts), note: NOTE };
   }));
 }
 
@@ -47,18 +48,18 @@ const SAMPLE_SUBJECTS: DesignInput['subjects'] = [
 
 function sampleInput(design: DesignId): DesignInput {
   return {
-    docType: design === 'ttii-certificate' ? 'certificate' : 'marksheet',
+    docType: design === 'ttii-certificate' || design === 'ttii-certificate-completion' ? 'certificate' : 'marksheet',
     documentNo: 'SAMPLE', issueDate: '01-01-2026', printedName: 'Sample Learner', enrolmentNo: 'SAMPLE',
-    programme: 'Sample Programme', durationText: '6 Months', creditsTotal: 12, cgpa: '8.00', cgpaScale: 10, grade: 'A', examSession: '2026-01',
+    programme: 'Sample Programme', durationText: design === 'ttii-certificate-completion' ? '45 Days' : '6 Months', creditsTotal: 12, cgpa: '8.00', cgpaScale: 10, grade: 'A', examSession: '2026-01',
     parentName: 'Sample Parent', dateOfBirth: '01/01/2000', centreCode: 'SAMPLE', academicSession: '2026',
-    subjects: SAMPLE_SUBJECTS.map((s) => ({ ...s })), qrPng: null, signature: null,
+    subjects: SAMPLE_SUBJECTS.map((s) => ({ ...s })), qrPng: null, signature: null, signatoryDesignation: 'Sample Designation',
   };
 }
 
 /** A sample PDF of a built-in design with obviously fake data; null when the artwork or fonts are missing or unusable. */
 export async function renderBuiltInSample(assets: CredentialDesignAssets, design: DesignId): Promise<Buffer | null> {
   const [artwork, fonts] = await Promise.all([assets.artwork(design).catch(() => null), assets.fonts().catch(() => null)]);
-  if (!artwork || !fonts) return null;
+  if (!artwork || !fonts || !fontsCover(design, fonts)) return null;
   try {
     return await renderDesignedCredential(design, artwork, sampleInput(design), fonts, 'SAMPLE - TTII built-in design');
   } catch {

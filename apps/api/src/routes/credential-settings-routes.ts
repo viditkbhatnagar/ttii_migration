@@ -54,7 +54,7 @@ interface UploadedFile { filename: string; toBuffer: () => Promise<Buffer> }
 /** The template artwork must open (not encrypted) and be an upright A4 page. */
 async function pdfArtworkProblem(body: Buffer): Promise<string | null> {
   try {
-    return artworkProblem(await PDFDocument.load(body, { updateMetadata: false }));
+    return artworkProblem(await PDFDocument.load(body, { updateMetadata: false }), 'any');
   } catch {
     return 'This PDF cannot be opened (it may be password-protected or damaged). Export it again from Illustrator.';
   }

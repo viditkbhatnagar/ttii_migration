@@ -7,7 +7,7 @@ import { getPrismaClient } from '../data/prisma-client.js';
 import type { EmailProvider, StorageProvider } from '../integrations/contracts.js';
 import { CREDENTIAL_EMAIL_SUBJECT, renderCredentialReadyEmail } from '../integrations/credential-emails.js';
 import { designFor, fileDesignAssets, isPdf, type CredentialDesignAssets } from '../integrations/credential-design-assets.js';
-import { renderDesignedCredential, type DesignId, type DesignInput } from '../integrations/credential-design-pdf.js';
+import { fontsCover, renderDesignedCredential, type DesignId, type DesignInput } from '../integrations/credential-design-pdf.js';
 import { renderCredentialPdf, type CredentialPdfInput } from '../integrations/credential-pdf.js';
 import { boundCourseId, isDocumentCourseInScope, levelFromCourseTitle, loadCourseOfOffering, ttiiCourseIds } from './credential-scope.js';
 import { CredentialEligibilityService, type Evaluated } from './credential-eligibility-service.js';
@@ -118,6 +118,11 @@ export class CredentialIssueService {
     level: string | null,
     courseTitle: string,
   ): Promise<string | null> {
+    // Naji 2026-12-08: the short certification courses (Certificate level) get a Certificate of
+    // Completion only, never a marksheet.
+    if (docType === 'marksheet' && (level ?? '').trim().toLowerCase() === 'certificate') {
+      return 'Marksheets are not issued for certificate courses (they get a Certificate of Completion only).';
+    }
     if (!sigs.some((s) => !!s.signatureKey)) {
       return 'Add an active signatory with a signature image in Settings > Signatories before issuing.';
     }
@@ -125,7 +130,7 @@ export class CredentialIssueService {
     const design = designFor(docType, level);
     if (design === null) return null; // provisional / transcript: the built-in generic layout
     const [artwork, fonts] = await Promise.all([this.assets.artwork(design), this.assets.fonts()]);
-    if (isPdf(artwork) && fonts) return null;
+    if (isPdf(artwork) && fontsCover(design, fonts)) return null;
     return `No template is available for ${DOC_TYPE_LABEL[docType].toLowerCase()} of ${courseTitle || 'this course'}. Add one in Settings > Templates, or install TTII's design files on the server.`;
   }
 
@@ -361,7 +366,9 @@ export class CredentialIssueService {
     // different design and record it as the issued document; renderAndStore fails and the
     // document's "Regenerate PDF" retries.
     if (layout.backgroundKey && !background && layout.design) return null;
-    const designed = await this.renderDesign(doc, snap, layout.design ?? null, background, (signatories.find((sg) => sg.image)?.image ?? null), qrPng, copyLabel);
+    // The first signatory with a signature image prints (the template's own list, else every active one).
+    const printing = signatories.find((sg) => sg.image) ?? null;
+    const designed = await this.renderDesign(doc, snap, layout.design ?? null, background, printing ? { image: printing.image, designation: printing.designation } : null, qrPng, copyLabel);
     if (designed) return designed;
     const input: CredentialPdfInput = {
       docType: doc.doc_type as CredentialPdfInput['docType'],
@@ -397,11 +404,11 @@ export class CredentialIssueService {
    */
   private async renderDesign(
     doc: { doc_type: string; document_no: string; issue_date: Date | null; printed_name: string },
-    snap: CredentialSnapshot, design: DesignId | null, background: Buffer | null, signature: Buffer | null, qrPng: Buffer, copyLabel?: string,
+    snap: CredentialSnapshot, design: DesignId | null, background: Buffer | null, signatory: { image: Buffer | null; designation: string } | null, qrPng: Buffer, copyLabel?: string,
   ): Promise<Buffer | null> {
     if (!design || (background && !isPdf(background))) return null;
     const [artwork, fonts] = await Promise.all([isPdf(background) ? Promise.resolve(background) : this.assets.artwork(design), this.assets.fonts()]);
-    if (!artwork || !fonts) return null;
+    if (!artwork || !fonts || !fontsCover(design, fonts)) return null;
     const input: DesignInput = {
       docType: doc.doc_type as DesignInput['docType'],
       documentNo: doc.document_no,
@@ -426,7 +433,8 @@ export class CredentialIssueService {
         obtained: s.obtained ?? s.total,
       })),
       qrPng,
-      signature,
+      signature: signatory?.image ?? null,
+      signatoryDesignation: signatory?.designation ?? '',
       ...(copyLabel ? { copyLabel } : {}),
     };
     const title = `${DOC_TYPE_LABEL[doc.doc_type as DocType] ?? 'Credential'} ${doc.document_no}`;

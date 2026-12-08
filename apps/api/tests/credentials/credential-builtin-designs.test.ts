@@ -14,7 +14,7 @@ async function blankA4(): Promise<Buffer> {
   d.addPage([595.28, 841.89]);
   return Buffer.from(await d.save());
 }
-const FONTS = { medium: 'Helvetica', semibold: 'Helvetica-Bold' };
+const FONTS = { medium: 'Helvetica', semibold: 'Helvetica-Bold', serif: 'Times-Roman' };
 const withArtwork = async (): Promise<CredentialDesignAssets> => {
   const art = await blankA4();
   return { artwork: () => Promise.resolve(art), fonts: () => Promise.resolve(FONTS) };
@@ -40,12 +40,18 @@ function makeApp(designAssets: CredentialDesignAssets) {
 }
 
 describe('built-in template entries', () => {
-  test('three read-only entries, available only when artwork and fonts exist', async () => {
+  test('four read-only entries, available only when artwork and fonts exist', async () => {
     const list = await listBuiltInTemplates(await withArtwork());
-    expect(list.map((b) => b.id)).toEqual(['ttii-certificate', 'ttii-marksheet-diploma', 'ttii-marksheet-pg-diploma']);
+    expect(list.map((b) => b.id)).toEqual(['ttii-certificate', 'ttii-certificate-completion', 'ttii-marksheet-diploma', 'ttii-marksheet-pg-diploma']);
     expect(list.every((b) => b.builtIn && b.active && b.available)).toBe(true);
     expect(list[0]?.name).toBe('TTII Certificate (built-in design)');
     expect((await listBuiltInTemplates(withoutArtwork)).every((b) => !b.available)).toBe(true);
+  });
+  test('the Certificate of Completion also needs the serif font (Gloock); the others do not', async () => {
+    const art = await blankA4();
+    const noSerif: CredentialDesignAssets = { artwork: () => Promise.resolve(art), fonts: () => Promise.resolve({ medium: 'Helvetica', semibold: 'Helvetica-Bold' }) };
+    const list = await listBuiltInTemplates(noSerif);
+    expect(list.filter((b) => !b.available).map((b) => b.id)).toEqual(['ttii-certificate-completion']);
   });
   test('an unreadable asset directory never throws', async () => {
     expect((await listBuiltInTemplates(throwing)).every((b) => !b.available)).toBe(true);
@@ -56,7 +62,7 @@ describe('settings routes: built-in designs', () => {
   test('the template list carries them; other categories do not', async () => {
     const app = makeApp(await withArtwork());
     const tpl = (await app.inject({ method: 'GET', url: '/admin/credentials/settings/list?category=template&auth_token=super' })).json<{ data: { builtIn: unknown[]; rows: unknown[] } }>();
-    expect(tpl.data.builtIn).toHaveLength(3);
+    expect(tpl.data.builtIn).toHaveLength(4);
     expect(tpl.data.rows).toEqual([]);
     const other = (await app.inject({ method: 'GET', url: '/admin/credentials/settings/list?category=grading&auth_token=super' })).json<{ data: Record<string, unknown> }>();
     expect(other.data.builtIn).toBeUndefined();

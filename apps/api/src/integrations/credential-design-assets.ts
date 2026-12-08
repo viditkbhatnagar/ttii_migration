@@ -1,10 +1,12 @@
 /**
  * Where TTII's credential designs live (Credential Manager, 2026-11-20).
  *
- *   <CREDENTIAL_ASSETS_DIR>/templates/certificate.pdf           every certificate
+ *   <CREDENTIAL_ASSETS_DIR>/templates/certificate.pdf           certificates (Diploma, PG Diploma, Degree)
+ *   <CREDENTIAL_ASSETS_DIR>/templates/certificate-completion.pdf certificates of Certificate-level courses (landscape)
  *   <CREDENTIAL_ASSETS_DIR>/templates/marksheet-diploma.pdf     marksheets (default)
  *   <CREDENTIAL_ASSETS_DIR>/templates/marksheet-pg-diploma.pdf  marksheets of PG Diploma offerings
  *   <CREDENTIAL_ASSETS_DIR>/fonts/GeneralSans-{Medium,Semibold}.otf
+ *   <CREDENTIAL_ASSETS_DIR>/fonts/Gloock-Regular.ttf             the completion design's serif (OFL)
  *
  * The files are NOT in git (the repository is public; the artwork is TTII's and General Sans is
  * licensed to TTII, not for redistribution). A missing file is not an error: the document falls
@@ -19,15 +21,21 @@ import type { DesignFonts, DesignId } from './credential-design-pdf.js';
 
 const TEMPLATE_FILE: Record<DesignId, string> = {
   'ttii-certificate': 'templates/certificate.pdf',
+  'ttii-certificate-completion': 'templates/certificate-completion.pdf',
   'ttii-marksheet-diploma': 'templates/marksheet-diploma.pdf',
   'ttii-marksheet-pg-diploma': 'templates/marksheet-pg-diploma.pdf',
 };
-const FONT_FILE = { medium: 'fonts/GeneralSans-Medium.otf', semibold: 'fonts/GeneralSans-Semibold.otf' } as const;
+const FONT_FILE = { medium: 'fonts/GeneralSans-Medium.otf', semibold: 'fonts/GeneralSans-Semibold.otf', serif: 'fonts/Gloock-Regular.ttf' } as const;
 
-/** Which design prints a document: certificates share one; the marksheet differs for PG Diploma. */
+/**
+ * Which design prints a document: a Certificate-level course (the short AI / STEM certification
+ * courses) gets the landscape Certificate of Completion, every other certificate TTII's portrait
+ * one; the marksheet differs for PG Diploma.
+ */
 export function designFor(docType: string, level: string | null | undefined): DesignId | null {
-  if (docType === 'certificate') return 'ttii-certificate';
-  if (docType === 'marksheet') return (level ?? '').trim().toLowerCase() === 'pg diploma' ? 'ttii-marksheet-pg-diploma' : 'ttii-marksheet-diploma';
+  const lvl = (level ?? '').trim().toLowerCase();
+  if (docType === 'certificate') return lvl === 'certificate' ? 'ttii-certificate-completion' : 'ttii-certificate';
+  if (docType === 'marksheet') return lvl === 'pg diploma' ? 'ttii-marksheet-pg-diploma' : 'ttii-marksheet-diploma';
   return null;
 }
 
@@ -53,8 +61,8 @@ export function fileDesignAssets(dir: string = env.CREDENTIAL_ASSETS_DIR): Crede
   return {
     artwork: (id) => read(TEMPLATE_FILE[id]),
     fonts: async () => {
-      const [medium, semibold] = await Promise.all([read(FONT_FILE.medium), read(FONT_FILE.semibold)]);
-      return medium && semibold ? { medium, semibold } : null;
+      const [medium, semibold, serif] = await Promise.all([read(FONT_FILE.medium), read(FONT_FILE.semibold), read(FONT_FILE.serif)]);
+      return medium && semibold ? { medium, semibold, ...(serif ? { serif } : {}) } : null;
     },
   };
 }

@@ -17,13 +17,28 @@ import PDFDocument from 'pdfkit';
 import { PDFDocument as PdfLibDocument, PDFName } from 'pdf-lib';
 
 import { stripPageText } from './pdf-text-strip.js';
-import { placeInSlot, signatureInkBox, type Slot } from './signature-ink-box.js';
+import { COMPLETION_BAKED_TEXT, drawCompletionCertificate, LANDSCAPE } from './credential-completion-design.js';
+import { drawRuns, fitSize, image, INK, MEDIUM, MIN_SIZE, SEMIBOLD, SERIF, SIG_H, SIG_W, signatureImage } from './credential-design-draw.js';
 
-export type DesignId = 'ttii-certificate' | 'ttii-marksheet-diploma' | 'ttii-marksheet-pg-diploma';
-export const DESIGN_IDS: readonly DesignId[] = ['ttii-certificate', 'ttii-marksheet-diploma', 'ttii-marksheet-pg-diploma'];
+export type DesignId = 'ttii-certificate' | 'ttii-certificate-completion' | 'ttii-marksheet-diploma' | 'ttii-marksheet-pg-diploma';
+export const DESIGN_IDS: readonly DesignId[] = ['ttii-certificate', 'ttii-certificate-completion', 'ttii-marksheet-diploma', 'ttii-marksheet-pg-diploma'];
 
-/** Font files (General Sans), or standard PDF font names (tests; e.g. 'Helvetica'). */
-export interface DesignFonts { medium: Buffer | string; semibold: Buffer | string }
+export type Orientation = 'portrait' | 'landscape';
+/** The Certificate of Completion is A4 landscape; every other design A4 portrait. */
+export function designOrientation(design: DesignId): Orientation {
+  return design === 'ttii-certificate-completion' ? 'landscape' : 'portrait';
+}
+
+/**
+ * Font files (General Sans, and Gloock for the Certificate of Completion), or standard PDF font
+ * names (tests; e.g. 'Helvetica'). `serif` is optional: only the completion design needs it.
+ */
+export interface DesignFonts { medium: Buffer | string; semibold: Buffer | string; serif?: Buffer | string | undefined }
+
+/** Whether these fonts can draw the design (the completion design also needs the serif). */
+export function fontsCover(design: DesignId, fonts: DesignFonts | null): boolean {
+  return !!fonts && (design !== 'ttii-certificate-completion' || !!fonts.serif);
+}
 
 export interface DesignSubject {
   code: string; title: string; credits: number | null; maxMarks: number | null; obtained: number | null; grade: string; points: number;
@@ -52,19 +67,17 @@ export interface DesignInput {
   subjects: DesignSubject[];
   qrPng: Buffer | null;
   signature: Buffer | null;
+  /** The printing signatory's designation, under the signature. Empty keeps the artwork's own label. */
+  signatoryDesignation?: string | undefined;
   copyLabel?: string;
 }
 
 const A4 = { w: 595.276, h: 841.89 };
 const CX = A4.w / 2;
-const INK = '#0B0B09';
 const NAME_BLUE = '#2B7CB3';
 const ACCENT = '#C2410C';
 const RULE = '#3F3F3F';
 const HEAD_FILL = '#E6E6E6';
-const MEDIUM = 'GS-Medium';
-const SEMIBOLD = 'GS-Semibold';
-const MIN_SIZE = 6.5;
 
 /** Text Naji's certificate artwork draws inline, centred for the empty line (redrawn with the value). */
 export const CERTIFICATE_BAKED_TEXT = ['(Enrollment No.: )', 'the examination held in', 'Overall CGPA :', 'Grade :', 'Performance Level :'] as const;
@@ -101,61 +114,6 @@ export function programmeLines(title: string): string[] {
 }
 
 type Doc = PDFKit.PDFDocument;
-type Run = { text: string; font: typeof MEDIUM | typeof SEMIBOLD; color?: string };
-
-function widthOf(doc: Doc, runs: Run[], size: number): number {
-  return runs.reduce((w, r) => w + doc.font(r.font).fontSize(size).widthOfString(r.text), 0);
-}
-
-/** The size (<= `size`) at which the runs fit `maxWidth`. */
-function fitSize(doc: Doc, runs: Run[], size: number, maxWidth: number): number {
-  let s = size;
-  while (s > MIN_SIZE && widthOf(doc, runs, s) > maxWidth) s -= 0.25;
-  return s;
-}
-
-/** Runs on one baseline, starting at x (or centred on cx). */
-function drawRuns(doc: Doc, runs: Run[], at: { x?: number; cx?: number; baseline: number; size: number; maxWidth: number }): void {
-  const size = fitSize(doc, runs, at.size, at.maxWidth);
-  let x = at.cx !== undefined ? at.cx - widthOf(doc, runs, size) / 2 : (at.x ?? 0);
-  for (const r of runs) {
-    if (!r.text) continue;
-    doc.font(r.font).fontSize(size).fillColor(r.color ?? INK);
-    doc.text(r.text, x, at.baseline, { lineBreak: false, baseline: 'alphabetic' });
-    x += doc.widthOfString(r.text);
-  }
-}
-
-function image(doc: Doc, png: Buffer | null, x: number, y: number, opts: { width?: number; height?: number; fit?: [number, number] }): void {
-  if (!png) return;
-  try { doc.image(png, x, y, opts); } catch { /* unreadable image: leave the space */ }
-}
-
-/**
- * The signature, cropped to its ink and drawn as large as the slot allows, centred over the
- * signatory label and resting just above it. A signature that cannot be cropped (JPEG, unusual
- * PNG) is placed whole with the same centring.
- */
-function signatureImage(doc: Doc, img: Buffer | null, slot: Slot): void {
-  if (!img) return;
-  try {
-    // pdfkit's openImage exists at runtime but is missing from @types/pdfkit; doc.image accepts its result.
-    const opened = (doc as Doc & { openImage(src: Buffer): { width: number; height: number } }).openImage(img);
-    const ink = signatureInkBox(img);
-    const crop = ink && ink.imageWidth === opened.width && ink.imageHeight === opened.height
-      ? ink
-      : { x: 0, y: 0, w: opened.width, h: opened.height };
-    const at = placeInSlot(crop, slot);
-    doc.save();
-    doc.rect(at.x, at.y, at.w, at.h).clip();
-    doc.image(opened as unknown as Buffer, at.x - crop.x * at.scale, at.y - crop.y * at.scale, { width: opened.width * at.scale, height: opened.height * at.scale });
-    doc.restore();
-  } catch { /* unreadable image: leave the space */ }
-}
-
-/** Signature slot size: wider and taller than the old fit box, sitting above "Controller of Examinations". */
-const SIG_W = 140;
-const SIG_H = 46;
 
 // ── Certificate ──────────────────────────────────────────────────────────────
 function drawCertificate(doc: Doc, d: DesignInput): void {
@@ -186,6 +144,8 @@ function drawCertificate(doc: Doc, d: DesignInput): void {
   drawRuns(doc, [{ text: 'Date of Issue: ', font: SEMIBOLD }, { text: longDate(d.issueDate), font: MEDIUM }], { x: 43.5, baseline: 797.9, size: 10, maxWidth: 175 });
   // Label "Controller of Examinations" is centred on x = 487.25 (baseline ~798) in the artwork.
   signatureImage(doc, d.signature, { x: 487.25 - SIG_W / 2, y: 785 - SIG_H, w: SIG_W, h: SIG_H });
+  // The artwork's "Controller of Examinations" (General Sans Medium 10) is replaced by the signatory's designation.
+  if (d.signatoryDesignation) drawRuns(doc, [{ text: d.signatoryDesignation, font: MEDIUM }], { cx: 487.29, baseline: 798.1, size: 10, maxWidth: 170 });
   if (d.copyLabel) drawRuns(doc, [{ text: d.copyLabel, font: SEMIBOLD, color: ACCENT }], { cx: CX, baseline: 826, size: 8, maxWidth: 400 });
 }
 
@@ -299,12 +259,14 @@ function drawMarksheet(doc: Doc, d: DesignInput, spec: MarksheetSpec): void {
 
   drawTable(doc, spec, d);
   signatureImage(doc, d.signature, { x: 480.45 - SIG_W / 2, y: spec.controllerTop - 3 - SIG_H, w: SIG_W, h: SIG_H });
+  if (d.signatoryDesignation) drawRuns(doc, [{ text: d.signatoryDesignation, font: MEDIUM }], { cx: 480.49, baseline: spec.controllerTop + 9.95, size: 10, maxWidth: 170 });
   if (d.copyLabel) drawRuns(doc, [{ text: d.copyLabel, font: SEMIBOLD, color: ACCENT }], { cx: CX, baseline: 826, size: 8, maxWidth: 400 });
 }
 
 /** The transparent page of learner details for one design. */
 export async function renderDesignOverlay(design: DesignId, input: DesignInput, fonts: DesignFonts): Promise<Buffer> {
-  const doc = new PDFDocument({ size: [A4.w, A4.h], margin: 0 });
+  const landscape = designOrientation(design) === 'landscape';
+  const doc = new PDFDocument({ size: landscape ? [LANDSCAPE.w, LANDSCAPE.h] : [A4.w, A4.h], margin: 0 });
   const chunks: Buffer[] = [];
   const finished = new Promise<Buffer>((resolve, reject) => {
     doc.on('data', (c: Buffer) => chunks.push(c));
@@ -313,23 +275,51 @@ export async function renderDesignOverlay(design: DesignId, input: DesignInput, 
   });
   doc.registerFont(MEDIUM, fonts.medium);
   doc.registerFont(SEMIBOLD, fonts.semibold);
-  if (design === 'ttii-certificate') drawCertificate(doc, input);
+  if (fonts.serif) doc.registerFont(SERIF, fonts.serif);
+  if (design === 'ttii-certificate-completion') {
+    if (!fonts.serif) throw new Error('The Certificate of Completion needs the Gloock font.');
+    drawCompletionCertificate(doc, {
+      documentNo: input.documentNo, issueDateLong: longDate(input.issueDate), printedName: input.printedName, enrolmentNo: input.enrolmentNo,
+      programme: input.programme, durationText: input.durationText, qrPng: input.qrPng, signature: input.signature,
+      signatoryDesignation: input.signatoryDesignation ?? '', copyLabel: input.copyLabel,
+    });
+  } else if (design === 'ttii-certificate') drawCertificate(doc, input);
   else drawMarksheet(doc, input, design === 'ttii-marksheet-pg-diploma' ? PG_DIPLOMA : DIPLOMA);
   doc.end();
   return finished;
 }
 
 /**
- * Why this artwork cannot carry the overlay (the positions are A4 portrait), or null. Checked at
- * upload (Settings > Templates) and again at render, where a failure falls back to the built-in layout.
+ * Why this artwork cannot carry the overlay, or null. `expected` is the design's orientation (the
+ * positions are A4 portrait, or A4 landscape for the Certificate of Completion); 'any' accepts
+ * either (an upload in Settings > Templates, before it is known which design will print it).
+ * Checked at upload and again at render, where a failure falls back to the built-in layout.
  */
-export function artworkProblem(pdf: PdfLibDocument): string | null {
+export function artworkProblem(pdf: PdfLibDocument, expected: Orientation | 'any' = 'portrait'): string | null {
   if (pdf.getPageCount() < 1) return 'The PDF has no pages.';
   const page = pdf.getPage(0);
   if (page.getRotation().angle % 360 !== 0) return 'The first page is rotated. Export it as an upright A4 page.';
   const { width, height } = page.getTrimBox();
-  if (!(width > 0) || !(height > 0) || Math.abs(height / width - A4.h / A4.w) > 0.01) return 'The first page must be A4 portrait (210 x 297 mm).';
+  if (!(width > 0) || !(height > 0)) return 'The first page must be A4 (210 x 297 mm).';
+  const ratio = height / width;
+  const portrait = Math.abs(ratio - A4.h / A4.w) <= 0.01;
+  const landscape = Math.abs(ratio - A4.w / A4.h) <= 0.01;
+  if (expected === 'portrait' && !portrait) return 'The first page must be A4 portrait (210 x 297 mm).';
+  if (expected === 'landscape' && !landscape) return 'The first page must be A4 landscape (297 x 210 mm).';
+  if (expected === 'any' && !portrait && !landscape) return 'The first page must be A4, portrait or landscape (210 x 297 mm).';
   return null;
+}
+
+/**
+ * Live artwork text the overlay draws again: the certificate's inline labels, and wherever a
+ * signatory designation is printed, the artwork's own "Controller of Examinations". Without a
+ * designation that label stays as the artwork has it.
+ */
+export function bakedTextFor(design: DesignId, input: Pick<DesignInput, 'signatoryDesignation'>): string[] {
+  const controller = input.signatoryDesignation ? ['Controller of Examinations'] : [];
+  if (design === 'ttii-certificate') return [...CERTIFICATE_BAKED_TEXT, ...controller];
+  if (design === 'ttii-certificate-completion') return [...COMPLETION_BAKED_TEXT];
+  return controller;
 }
 
 /** Scripts, form fields, links and attachments do not belong on an issued credential. */
@@ -344,19 +334,21 @@ function removeActiveContent(pdf: PdfLibDocument): void {
 /** The artwork with the learner's details laid over its first page. Later pages (a back) are kept as they are. */
 export async function renderDesignedCredential(design: DesignId, artwork: Buffer, input: DesignInput, fonts: DesignFonts, title: string): Promise<Buffer> {
   const pdf = await PdfLibDocument.load(artwork, { updateMetadata: false });
-  const problem = artworkProblem(pdf);
+  const problem = artworkProblem(pdf, designOrientation(design));
   if (problem) throw new Error(problem);
-  if (design === 'ttii-certificate') {
+  const baked = bakedTextFor(design, input);
+  if (baked.length > 0) {
     // Not stripping (an unusual content stream) still prints the design; the labels overprint.
-    try { stripPageText(pdf, 0, CERTIFICATE_BAKED_TEXT); } catch { /* keep the artwork as it is */ }
+    try { stripPageText(pdf, 0, baked); } catch { /* keep the artwork as it is */ }
   }
   removeActiveContent(pdf);
   const overlayBytes = await renderDesignOverlay(design, input, fonts);
   const [overlay] = await pdf.embedPdf(overlayBytes, [0]);
   const page = pdf.getPage(0);
   const trim = page.getTrimBox();
-  const scale = trim.width / A4.w;
-  if (overlay) page.drawPage(overlay, { x: trim.x, y: trim.y + trim.height - A4.h * scale, width: A4.w * scale, height: A4.h * scale });
+  const size = designOrientation(design) === 'landscape' ? LANDSCAPE : A4;
+  const scale = trim.width / size.w;
+  if (overlay) page.drawPage(overlay, { x: trim.x, y: trim.y + trim.height - size.h * scale, width: size.w * scale, height: size.h * scale });
   pdf.setTitle(title);
   pdf.setAuthor("Teachers' Training Institute of India");
   pdf.setCreator('TTII LMS Credential Manager');

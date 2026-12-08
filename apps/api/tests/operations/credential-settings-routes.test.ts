@@ -148,7 +148,7 @@ describe('image upload and signed preview', () => {
     expect(broken.json<{ status: number; message: string }>()).toMatchObject({ status: 0, message: expect.stringContaining('cannot be opened') as unknown as string });
     const letter = await PDFDocument.create(); letter.addPage([612, 792]);
     const notA4 = await app.inject({ method: 'POST', url: '/admin/credentials/settings/upload?auth_token=super', ...multipartBody('front.pdf', Buffer.from(await letter.save()), 'application/pdf') });
-    expect(notA4.json()).toMatchObject({ status: 0, message: 'The first page must be A4 portrait (210 x 297 mm).' });
+    expect(notA4.json()).toMatchObject({ status: 0, message: 'The first page must be A4, portrait or landscape (210 x 297 mm).' });
     expect(pdfArtwork.json<{ data: { key: string } }>().data.key).toMatch(/^credentials\/settings\/background-[0-9a-f]{32}\.pdf$/);
     expect(stored.at(-1)?.publicRead).toBeUndefined();
     const text = await app.inject({ method: 'POST', url: '/admin/credentials/settings/upload?auth_token=super', ...multipartBody('x.png', Buffer.from('hello world'), 'image/png') });
