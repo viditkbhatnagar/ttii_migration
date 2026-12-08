@@ -22,6 +22,7 @@ const UNLINKED_DRAFT_SITTINGS_MESSAGE =
 import { cohortCourseIdMap, cohortIdsForCourse } from '../data/cohort-courses.js';
 import { toLegacyFileUrl } from '../data/legacy-asset-url.js';
 import { env } from '../env.js';
+import { pickEnrolmentApplication } from './enrolment-application.js';
 import { allocateEnrollmentId } from './enrolment-id.js';
 import { nextCentreCode } from './centre-code.js';
 import { createCentreInTx, emailCentreCredentials } from './centre-create.js';
@@ -10534,7 +10535,7 @@ export class OperationsService {
     const batchIds = [...new Set(enrollments.map(e => e.batch_id).filter((x): x is number => x !== null && x !== undefined))];
 
     const [users, courses, batches] = await Promise.all([
-      userIds.length > 0 ? this.prisma.users.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, user_email: true, application_id: true } }) : [],
+      userIds.length > 0 ? this.prisma.users.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, user_email: true, email: true, application_id: true } }) : [],
       courseIds.length > 0 ? this.prisma.course.findMany({ where: { id: { in: courseIds } }, select: { id: true, title: true, total_amount: true } }) : [],
       batchIds.length > 0 ? this.prisma.batch.findMany({ where: { id: { in: batchIds } }, select: { id: true, title: true } }) : [],
     ]);
@@ -10542,15 +10543,26 @@ export class OperationsService {
     const courseMap = new Map(courses.map(c => [c.id, c]));
     const batchMap = new Map(batches.map(b => [b.id, b.title]));
 
-    // Enrich offering / combination / fee from the linked application row,
-    // and progress from video_progress_status. Without this the columns
-    // render as "-" / 0% (Naji UAT 2026-05-12).
+    // Enrich offering / combination / fee from the enrolment's OWN application
+    // (pickEnrolmentApplication: the student's application for that course, not
+    // their first one; Naji 2026-12-09), and progress from video_progress_status.
+    // Without this the columns render as "-" / 0% (Naji UAT 2026-05-12).
     const applicationIds = [...new Set(users.map(u => u.application_id).filter((x): x is number => !!x && x > 0))];
-    const applications = applicationIds.length > 0
+    const userEmails = [...new Set(users.map(u => (u.user_email ?? u.email ?? '').trim()).filter(Boolean))];
+    const applications = userIds.length > 0
       ? await this.prisma.applications.findMany({
-          where: { id: { in: applicationIds } },
+          where: {
+            deleted_at: null,
+            OR: [
+              { student_id: { in: userIds } },
+              ...(applicationIds.length > 0 ? [{ id: { in: applicationIds } }] : []),
+              ...(userEmails.length > 0 ? [{ student_id: null, user_email: { in: userEmails } }] : []),
+            ],
+          },
           select: {
             id: true,
+            student_id: true,
+            user_email: true,
             course_id: true,
             offering_id: true,
             certificate_combination_id: true,
@@ -10559,7 +10571,6 @@ export class OperationsService {
           },
         })
       : [];
-    const appMap = new Map(applications.map(a => [a.id, a]));
 
     const offeringIds = [...new Set(applications.map(a => a.offering_id).filter((x): x is number => !!x && x > 0))];
     const combinationIds = [...new Set(applications.map(a => a.certificate_combination_id).filter((x): x is number => !!x && x > 0))];
@@ -10567,7 +10578,7 @@ export class OperationsService {
       offeringIds.length > 0
         ? this.prisma.offerings.findMany({
             where: { id: { in: offeringIds } },
-            select: { id: true, title: true, offering_code: true, pricing_amount: true },
+            select: { id: true, title: true, offering_code: true, pricing_amount: true, course_id: true },
           })
         : Promise.resolve([]),
       combinationIds.length > 0
@@ -10586,6 +10597,11 @@ export class OperationsService {
     const offeringMap = new Map(offerings.map(o => [o.id, o]));
     const combinationMap = new Map(combinations.map(c => [c.id, c.combination_code]));
     const packageMap = new Map(packages.map(p => [`${p.offering_id}:${p.combination_id}`, p]));
+    // An application saved without a course takes its offering's course (Sandra N M, app 203).
+    const appsWithCourse = applications.map(a => ({
+      ...a,
+      course_id: a.course_id ?? (a.offering_id ? offeringMap.get(a.offering_id)?.course_id ?? null : null),
+    }));
 
     // Progress %: count completed lesson_files (status=1) over total for the
     // student's course. Keeps the loader to one groupBy call.
@@ -10634,7 +10650,7 @@ export class OperationsService {
 
     return enrollments.map(e => {
       const user = e.user_id ? userMap.get(e.user_id) : undefined;
-      const application = user?.application_id ? appMap.get(user.application_id) : undefined;
+      const application = user ? pickEnrolmentApplication(appsWithCourse, user, e.course_id) : undefined;
       const offering = application?.offering_id ? offeringMap.get(application.offering_id) : undefined;
       const combinationCode = application?.certificate_combination_id
         ? combinationMap.get(application.certificate_combination_id) ?? null
