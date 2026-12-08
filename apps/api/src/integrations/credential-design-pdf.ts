@@ -17,6 +17,7 @@ import PDFDocument from 'pdfkit';
 import { PDFDocument as PdfLibDocument, PDFName } from 'pdf-lib';
 
 import { stripPageText } from './pdf-text-strip.js';
+import { placeInSlot, signatureInkBox, type Slot } from './signature-ink-box.js';
 
 export type DesignId = 'ttii-certificate' | 'ttii-marksheet-diploma' | 'ttii-marksheet-pg-diploma';
 export const DESIGN_IDS: readonly DesignId[] = ['ttii-certificate', 'ttii-marksheet-diploma', 'ttii-marksheet-pg-diploma'];
@@ -130,6 +131,32 @@ function image(doc: Doc, png: Buffer | null, x: number, y: number, opts: { width
   try { doc.image(png, x, y, opts); } catch { /* unreadable image: leave the space */ }
 }
 
+/**
+ * The signature, cropped to its ink and drawn as large as the slot allows, centred over the
+ * signatory label and resting just above it. A signature that cannot be cropped (JPEG, unusual
+ * PNG) is placed whole with the same centring.
+ */
+function signatureImage(doc: Doc, img: Buffer | null, slot: Slot): void {
+  if (!img) return;
+  try {
+    // pdfkit's openImage exists at runtime but is missing from @types/pdfkit; doc.image accepts its result.
+    const opened = (doc as Doc & { openImage(src: Buffer): { width: number; height: number } }).openImage(img);
+    const ink = signatureInkBox(img);
+    const crop = ink && ink.imageWidth === opened.width && ink.imageHeight === opened.height
+      ? ink
+      : { x: 0, y: 0, w: opened.width, h: opened.height };
+    const at = placeInSlot(crop, slot);
+    doc.save();
+    doc.rect(at.x, at.y, at.w, at.h).clip();
+    doc.image(opened as unknown as Buffer, at.x - crop.x * at.scale, at.y - crop.y * at.scale, { width: opened.width * at.scale, height: opened.height * at.scale });
+    doc.restore();
+  } catch { /* unreadable image: leave the space */ }
+}
+
+/** Signature slot size: wider and taller than the old fit box, sitting above "Controller of Examinations". */
+const SIG_W = 140;
+const SIG_H = 46;
+
 // ── Certificate ──────────────────────────────────────────────────────────────
 function drawCertificate(doc: Doc, d: DesignInput): void {
   drawRuns(doc, [{ text: 'Certificate No.: ', font: SEMIBOLD }, { text: d.documentNo, font: MEDIUM }], { x: 37.5, baseline: 45.8, size: 10, maxWidth: 440 });
@@ -157,7 +184,8 @@ function drawCertificate(doc: Doc, d: DesignInput): void {
   }
 
   drawRuns(doc, [{ text: 'Date of Issue: ', font: SEMIBOLD }, { text: longDate(d.issueDate), font: MEDIUM }], { x: 43.5, baseline: 797.9, size: 10, maxWidth: 175 });
-  image(doc, d.signature, 425.5, 742, { fit: [123.5, 40] });
+  // Label "Controller of Examinations" is centred on x = 487.25 (baseline ~798) in the artwork.
+  signatureImage(doc, d.signature, { x: 487.25 - SIG_W / 2, y: 785 - SIG_H, w: SIG_W, h: SIG_H });
   if (d.copyLabel) drawRuns(doc, [{ text: d.copyLabel, font: SEMIBOLD, color: ACCENT }], { cx: CX, baseline: 826, size: 8, maxWidth: 400 });
 }
 
@@ -270,7 +298,7 @@ function drawMarksheet(doc: Doc, d: DesignInput, spec: MarksheetSpec): void {
   value(f.exam, monthYearLabel(d.examSession));
 
   drawTable(doc, spec, d);
-  image(doc, d.signature, 418.7, spec.controllerTop - 44, { fit: [123.5, 40] });
+  signatureImage(doc, d.signature, { x: 480.45 - SIG_W / 2, y: spec.controllerTop - 3 - SIG_H, w: SIG_W, h: SIG_H });
   if (d.copyLabel) drawRuns(doc, [{ text: d.copyLabel, font: SEMIBOLD, color: ACCENT }], { cx: CX, baseline: 826, size: 8, maxWidth: 400 });
 }
 
