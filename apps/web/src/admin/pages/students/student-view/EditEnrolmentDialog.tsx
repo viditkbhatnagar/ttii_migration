@@ -135,7 +135,7 @@ export function EditEnrolmentDialog({
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
             <div>
               <Label htmlFor="edit-enrol-id" className="mb-1">Enrollment ID</Label>
-              <Input id="edit-enrol-id" value={form.enrollment_id} onChange={(e) => set({ enrollment_id: e.target.value })} placeholder="e.g. TIDMTT26040115" />
+              <Input id="edit-enrol-id" value={form.enrollment_id} onChange={(e) => set({ enrollment_id: e.target.value })} placeholder="e.g. TIDMT26120160" />
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>

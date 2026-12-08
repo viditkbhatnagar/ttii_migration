@@ -2354,6 +2354,8 @@ export class OperationsService {
             data: {
               user_id: student.id,
               course_id: courseIdNum,
+              // Convert used to leave the number blank (TTII 2026-12-09).
+              enrollment_id: await allocateEnrollmentId(tx, courseIdNum, student.id, now),
               enrollment_date: enrolDate,
               enrollment_status: toStringValue(application.enrollment_status) || 'Active',
               mode_of_study: toStringValue(application.mode_of_study) || 'Online',
@@ -14242,7 +14244,7 @@ export class OperationsService {
             data: {
               user_id: row.id,
               course_id: courseId,
-              enrollment_id: await allocateEnrollmentId(tx, row.id, now),
+              enrollment_id: await allocateEnrollmentId(tx, courseId, row.id, now),
               enrollment_date: toDateOnly(now),
               enrollment_status: toStringValue(app.enrollment_status) || 'Active',
               mode_of_study: toStringValue(app.mode_of_study) || 'Online',
@@ -16599,11 +16601,9 @@ export class OperationsService {
 
     let enrolRow: { id: number; enrollment_id: string | null } | null = null;
     if (isAdmin) {
-      // Admin path: create the enrol row immediately. Enrolment-id format
-      // matches what approveApplication uses elsewhere; a second course in the
-      // same month gets a -2 / -3 suffix instead of reusing the first one's ID
-      // (TTII 2026-10-16).
-      const enrollmentIdSeq = await allocateEnrollmentId(this.prisma, student.id, now);
+      // Admin path: create the enrol row immediately, numbered from the course
+      // code exactly as approveApplication does (TTII 2026-12-09).
+      const enrollmentIdSeq = await allocateEnrollmentId(this.prisma, courseIdInt, student.id, now);
       const enrol = await this.prisma.enrol.create({
         data: {
           user_id: student.id,

@@ -8,6 +8,8 @@ import type { PrismaClient } from '@prisma/client';
 //    TIDMTT + YY + MM + users.id, so a second course in the same month reused
 //    the first one's ID (Ansy Mol V K, user 353: TIDMTT26100353 twice). New IDs
 //    take a -2, -3 ... suffix only when the base is already held.
+//    TTII 2026-12-09: numbers now come from the course code and one running
+//    number shared by every course (TIDMT26120160); see enrolment-id.ts.
 //
 // 2. Admin Approve & Enrol (the lead pipeline every new student goes through)
 //    created the student with no TTS student_id, no created_by / updated_by and
@@ -32,7 +34,7 @@ vi.mock('../../src/auth/credentials-issuer.js', () => ({
 }));
 
 const { OperationsService } = await import('../../src/operations/operations-service.js');
-const { allocateEnrollmentId, baseEnrollmentId, pickUniqueEnrollmentId } = await import('../../src/operations/enrolment-id.js');
+const { allocateEnrollmentId, baseEnrollmentId, enrolmentCode, enrolmentYearMonth, formatEnrollmentId, highestSerial, pickUniqueEnrollmentId } = await import('../../src/operations/enrolment-id.js');
 const { verifyPassword } = await import('../../src/auth/password.js');
 
 const FIXED_NOW = new Date('2026-10-16T06:00:00.000Z');
@@ -48,26 +50,50 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('enrolment id helpers', () => {
-  test('base format is unchanged: TIDMTT + YY + MM + users.id padded to 4', () => {
-    expect(baseEnrollmentId(353, FIXED_NOW)).toBe('TIDMTT26100353');
-    expect(baseEnrollmentId(12345, FIXED_NOW)).toBe('TIDMTT261012345');
+/** Course codes as Naji set them on prod (2026-12-09). */
+const COURSES = [
+  { id: 16, course_code: 'DMT' }, { id: 18, course_code: 'PDMT' }, { id: 24, course_code: 'CAI' },
+  { id: 25, course_code: 'CAE' }, { id: 26, course_code: 'CERT STEME' }, { id: 30, course_code: null },
+];
+const courseFake = { findMany: () => Promise.resolve(COURSES) };
+
+describe('enrolment number helpers (TTII 2026-12-09: from the course code)', () => {
+  test('TI + course code + YY + MM (India calendar) + running number padded to 4', () => {
+    expect(formatEnrollmentId('DMT', FIXED_NOW, 160)).toBe('TIDMT26100160');
+    expect(formatEnrollmentId('CAI', FIXED_NOW, 12345)).toBe('TICAI261012345');
+    // 31 Oct 20:00 UTC is already 1 Nov in India.
+    expect(enrolmentYearMonth(new Date('2026-10-31T20:00:00Z'))).toBe('2611');
+    expect(enrolmentCode('CERT STEME')).toBe('CERTSTEME');
+    expect(enrolmentCode(' cart-m ')).toBe('CARTM');
+    expect(enrolmentCode(null)).toBe('');
+  });
+
+  test('the running number is shared by every course and ignores old TIDMTT + users.id and hand-made ids', () => {
+    const codes = ['DMT', 'PDMT', 'CAI'];
+    expect(highestSerial(['TIDMT26100159', 'TIPDMT26080154', 'TIPDM25100032', 'TIDMTT26100361', 'DEMO-001-DMT', 'TIDMT2610015'], codes)).toBe(159);
+    expect(highestSerial(['TICAI26120161 ', 'TIDMT26100159'], codes)).toBe(161);
+    expect(highestSerial(['TIDMT26130999'], codes)).toBe(0); // month 13 is not an enrolment number
+    expect(highestSerial([], codes)).toBe(0);
   });
 
   test('the base is used when free; otherwise the smallest free suffix', () => {
     expect(pickUniqueEnrollmentId('TIDMTT26100353', new Set())).toBe('TIDMTT26100353');
-    expect(pickUniqueEnrollmentId('TIDMTT26100353', new Set(['TIDMTT26100353']))).toBe('TIDMTT26100353-2');
     expect(pickUniqueEnrollmentId('TIDMTT26100353', new Set(['TIDMTT26100353', 'TIDMTT26100353-2', 'TIDMTT26100353-4']))).toBe('TIDMTT26100353-3');
   });
 
-  test('allocation reads every row with the base (soft-deleted included) and ignores blanks', async () => {
-    const findMany = vi.fn(() => Promise.resolve([{ enrollment_id: 'TIDMTT26100353 ' }, { enrollment_id: null }]));
-    const id = await allocateEnrollmentId({ enrol: { findMany } } as never, 353, FIXED_NOW);
-    expect(id).toBe('TIDMTT26100353-2');
-    expect(findMany).toHaveBeenCalledWith({
-      where: { enrollment_id: { startsWith: 'TIDMTT26100353' } },
-      select: { enrollment_id: true },
-    });
+  test('allocation continues the shared counter (soft-deleted included) with the enrolment\'s own course code', async () => {
+    const findMany = vi.fn(() => Promise.resolve([{ enrollment_id: 'TIDMT26100159 ' }, { enrollment_id: 'TIDMTT26100361' }, { enrollment_id: null }]));
+    const client = { enrol: { findMany }, course: courseFake } as never;
+    expect(await allocateEnrollmentId(client, 24, 353, FIXED_NOW)).toBe('TICAI26100160');
+    expect(await allocateEnrollmentId(client, 26, 353, FIXED_NOW)).toBe('TICERTSTEME26100160');
+    expect(findMany).toHaveBeenCalledWith({ where: { enrollment_id: { startsWith: 'TI' } }, select: { enrollment_id: true } });
+  });
+
+  test('a course with no code keeps the old TIDMTT + users.id number', async () => {
+    const client = { enrol: { findMany: () => Promise.resolve([{ enrollment_id: 'TIDMTT26100353' }]) }, course: courseFake } as never;
+    expect(baseEnrollmentId(353, FIXED_NOW)).toBe('TIDMTT26100353');
+    expect(await allocateEnrollmentId(client, 30, 353, FIXED_NOW)).toBe('TIDMTT26100353-2');
+    expect(await allocateEnrollmentId(client, null, 353, FIXED_NOW)).toBe('TIDMTT26100353-2');
   });
 });
 
@@ -151,6 +177,7 @@ function makeEnrolmentService(world: ApprovalWorld) {
             findMany: () => Promise.resolve(world.takenIds.map((enrollment_id) => ({ enrollment_id }))),
             create: ({ data }: { data: Row }) => { pending.enrols.push(data); return Promise.resolve({ id: 1 }); },
           },
+          course: courseFake,
         };
         const result = await fn(tx);
         if (pauseBeforeCommit) {
@@ -262,7 +289,7 @@ describe('Admin Approve & Enrol creates a complete student', () => {
     expect(committed.enrols[0]).toMatchObject({
       user_id: 777,
       course_id: 16,
-      enrollment_id: 'TIDMTT26100777',
+      enrollment_id: 'TIDMT26100001',
       enrollment_date: '2026-10-16',
       enrollment_status: 'Active',
       mode_of_study: 'Online',
@@ -286,15 +313,15 @@ describe('Admin Approve & Enrol creates a complete student', () => {
     expect(committed.enrols[0]).toMatchObject({ enrollment_status: 'Active', mode_of_study: 'Offline', created_by: 8 });
   });
 
-  test('an existing student is reused untouched and a same-month second course gets a unique id', async () => {
+  test('an existing student is reused untouched and the enrolment continues the shared running number', async () => {
     const { service, committed } = makeEnrolmentService(approvalWorld({
       existingStudent: { id: 353, name: 'Ansy Mol V K', user_email: 'ansy@example.com' },
-      takenIds: ['TIDMTT26100353'],
+      takenIds: ['TIDMTT26100353', 'TIDMT26100159'],
     }));
     const res = await service.adminApproveApplication('1', '610');
     expect(res.status).toBe(1);
     expect(committed.users).toHaveLength(0);
-    expect(committed.enrols[0]).toMatchObject({ user_id: 353, enrollment_id: 'TIDMTT26100353-2', enrollment_status: 'Active', mode_of_study: 'Online', created_by: 1 });
+    expect(committed.enrols[0]).toMatchObject({ user_id: 353, enrollment_id: 'TIDMT26100160', enrollment_status: 'Active', mode_of_study: 'Online', created_by: 1 });
     // No new password for an existing student, so no credentials email (as before).
     expect(credentialMocks.issueCredentials).not.toHaveBeenCalled();
     expect(credentialMocks.emailIssuedCredentials).not.toHaveBeenCalled();
@@ -415,8 +442,8 @@ describe('Convert Application allocates the TTS code the same safe way', () => {
   });
 });
 
-describe('Add Enrolment gives a second course its own enrolment id', () => {
-  test('admin path: base already held by the first enrolment -> -2 suffix', async () => {
+describe('Add Enrolment numbers the second course from its own course code', () => {
+  test('admin path: CAE course after DMT 0159 -> TICAE...0160', async () => {
     const enrolCreated: Array<Record<string, unknown>> = [];
     const appCreated: Array<Record<string, unknown>> = [];
     const prisma = {
@@ -429,12 +456,13 @@ describe('Add Enrolment gives a second course its own enrolment id', () => {
       },
       enrol: {
         findFirst: () => Promise.resolve(null),
-        findMany: () => Promise.resolve([{ enrollment_id: 'TIDMTT26100353' }]),
+        findMany: () => Promise.resolve([{ enrollment_id: 'TIDMTT26100353' }, { enrollment_id: 'TIDMT26100159' }]),
         create: ({ data }: { data: Record<string, unknown> }) => {
           enrolCreated.push(data);
           return Promise.resolve({ id: 999, enrollment_id: data.enrollment_id });
         },
       },
+      course: courseFake,
       applications: {
         findMany: () => Promise.resolve([]),
         create: ({ data }: { data: Record<string, unknown> }) => { appCreated.push(data); return Promise.resolve({ id: 501, application_id: 'TTII260501' }); },
@@ -446,9 +474,9 @@ describe('Add Enrolment gives a second course its own enrolment id', () => {
     const res = await service.addAdditionalEnrolment('1', '353', { courseId: '25', finalCourseFee: '15000', paymentMode: 'draft' });
 
     expect(res.status).toBe(1);
-    expect(enrolCreated[0]?.enrollment_id).toBe('TIDMTT26100353-2');
+    expect(enrolCreated[0]?.enrollment_id).toBe('TICAE26100160');
     // TTII 2026-10-17 — the application is linked to the student from the start.
     expect(appCreated[0]).toMatchObject({ student_id: 353, course_id: 25, stage: 'enrolled' });
-    expect((res.data as { enrollment_id?: string }).enrollment_id).toBe('TIDMTT26100353-2');
+    expect((res.data as { enrollment_id?: string }).enrollment_id).toBe('TICAE26100160');
   });
 });
