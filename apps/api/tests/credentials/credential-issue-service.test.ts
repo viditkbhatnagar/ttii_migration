@@ -116,7 +116,7 @@ describe('public lookup', () => {
   });
   test('an unknown ID is still recorded as a not-found scan', async () => {
     const f = publicFake([]);
-    const out = await new CredentialPublicService(f.prisma).lookup('TTII-NOPE', { ...ctx, method: 'manual' });
+    const out = await new CredentialPublicService(f.prisma).lookup('TTII-NOPE', { ...ctx, method: 'manual', name: 'Anjali' });
     expect(out.data?.status).toBe('not_found');
     expect(f.scans[0]).toMatchObject({ status: 'not_found', method: 'manual', document_id: null });
   });

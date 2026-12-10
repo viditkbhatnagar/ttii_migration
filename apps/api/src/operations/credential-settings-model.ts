@@ -210,7 +210,8 @@ export function parseGradingInput(raw: Raw): Parsed<GradingInput> {
   const bandsRaw = Array.isArray(d.bands) ? d.bands : [];
   const bands: GradeBand[] = bandsRaw.map((b) => {
     const o = obj(b);
-    return { min: num(o.min), max: num(o.max), grade: str(o.grade), points: num(o.points) };
+    const label = str(o.label).slice(0, 60);
+    return { min: num(o.min), max: num(o.max), grade: str(o.grade), points: num(o.points), ...(label ? { label } : {}) };
   });
   const bandBad = bands.length === 0 || bands.some((b) => !Number.isFinite(b.min) || !Number.isFinite(b.max) || !Number.isFinite(b.points)
     || b.min < 0 || b.max > 100 || b.min > b.max || b.points < 0 || b.points > scaleMax || !b.grade);

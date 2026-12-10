@@ -104,8 +104,18 @@ export interface PublicResult {
   programme?: string;
   /** Revoked: the revocation date (DD-MM-YYYY source YYYY-MM-DD). */
   revokedAt?: string;
-  /** Superseded: the newer version's verification ID. */
+  /** Superseded: the newer version's verification ID, number and issue date (YYYY-MM-DD). */
   replacedBy?: string;
+  replacedByDocumentNo?: string | null;
+  replacedOn?: string | null;
+  /** Valid: 'completion' for the Certificate of Completion of a Certificate-level course (no grades). */
+  kind?: 'graded' | 'completion';
+  cgpaScale?: number | null;
+  /** The grade's description from the grading scheme ("Outstanding"); null when the scheme has none. */
+  gradeLabel?: string | null;
+  durationText?: string;
+  learningHours?: number | null;
+  completionDate?: string | null;
   enrolment?: string;
   docType?: string;
   docTypeLabel?: string;
@@ -130,7 +140,17 @@ export interface PublicDocInput {
   issueDate: string;
   revokedAt: string;
   replacedByVerificationId: string;
+  replacedByDocumentNo?: string;
+  replacedOn?: string;
   snapshot: CredentialSnapshot;
+  /** Read at lookup: the overall grade's description and the course's learning hours. */
+  gradeLabel?: string | null;
+  learningHours?: number | null;
+}
+
+/** A certificate of a Certificate-level course is the Certificate of Completion (no grades). */
+export function isCompletionCertificate(docType: string, level: string): boolean {
+  return docType === 'certificate' && level.trim().toLowerCase() === 'certificate';
 }
 
 const DOC_LABELS: Record<string, string> = { certificate: 'Certificate', marksheet: 'Marksheet', provisional: 'Provisional Certificate', transcript: 'Consolidated Transcript' };
@@ -140,23 +160,44 @@ const DOC_LABELS: Record<string, string> = { certificate: 'Certificate', markshe
  * the issuing user, reasons or the raw snapshot. Revoked pages carry no marks.
  */
 export function publicProjection(doc: PublicDocInput): PublicResult {
+  const completion = isCompletionCertificate(doc.docType, doc.snapshot.level ?? '');
+  const docTypeLabel = completion ? 'Certificate of completion' : (DOC_LABELS[doc.docType] ?? doc.docType);
   const base = { verificationId: doc.verificationId, learner: doc.snapshot.printedName || doc.snapshot.learner, programme: doc.snapshot.programme };
-  if (doc.status === 'revoked') return { ...base, status: 'revoked', revokedAt: doc.revokedAt };
-  if (doc.status === 'superseded') return { ...base, status: 'superseded', ...(doc.replacedByVerificationId ? { replacedBy: doc.replacedByVerificationId } : {}) };
+  // Revoked and superseded pages carry the document reference but never marks.
+  const reference = { docType: doc.docType, docTypeLabel, documentNo: doc.documentNo, issueDate: doc.issueDate };
+  if (doc.status === 'revoked') return { ...base, ...reference, status: 'revoked', revokedAt: doc.revokedAt };
+  if (doc.status === 'superseded') {
+    return {
+      ...base, ...reference, status: 'superseded',
+      ...(doc.replacedByVerificationId ? { replacedBy: doc.replacedByVerificationId } : {}),
+      replacedByDocumentNo: doc.replacedByDocumentNo || null,
+      replacedOn: doc.replacedOn || null,
+    };
+  }
+  if (completion) {
+    return {
+      ...base, ...reference, status: 'valid', kind: 'completion',
+      enrolment: maskEnrolment(doc.snapshot.enrolmentNo),
+      durationText: doc.snapshot.durationText ?? '',
+      learningHours: doc.learningHours ?? null,
+      completionDate: doc.snapshot.completionDate || null,
+      issuedBy: 'TTII',
+    };
+  }
   const credits = doc.snapshot.subjects.length > 0 && doc.snapshot.subjects.every((s) => s.credits !== null)
     ? doc.snapshot.subjects.reduce((sum, s) => sum + (s.credits ?? 0), 0)
     : doc.snapshot.creditsTotal;
   return {
     ...base,
     status: 'valid',
+    kind: 'graded',
     enrolment: maskEnrolment(doc.snapshot.enrolmentNo),
-    docType: doc.docType,
-    docTypeLabel: DOC_LABELS[doc.docType] ?? doc.docType,
-    documentNo: doc.documentNo,
-    issueDate: doc.issueDate,
+    ...reference,
     credits,
     cgpa: doc.snapshot.cgpa,
+    cgpaScale: doc.snapshot.cgpaScale ?? null,
     grade: doc.snapshot.grade,
+    gradeLabel: doc.gradeLabel ?? null,
     examSession: doc.snapshot.examSession,
     result: doc.snapshot.result,
     issuedBy: 'TTII',
@@ -166,6 +207,20 @@ export function publicProjection(doc: PublicDocInput): PublicResult {
 
 // ── Scans and alerts (spec §6.1-6.2) ─────────────────────────────────────────
 export type ScanStatus = DocumentStatus | 'not_found';
+
+/** Letters/digits words of a name, upper case: "Suzmin  Fathima." -> ["SUZMIN", "FATHIMA"]. */
+function nameWords(value: string): string[] {
+  return value.toUpperCase().split(/[^A-Z0-9]+/).filter((w) => w.length >= 2);
+}
+
+/**
+ * A typed verification ID must come with one word of the learner's name (Naji 2026-12-10):
+ * true when any word of `typed` (2+ letters) is a word of the printed or legal name.
+ */
+export function nameWordMatches(typed: string, names: readonly string[]): boolean {
+  const known = new Set(names.flatMap(nameWords));
+  return nameWords(typed).some((w) => known.has(w));
+}
 
 export function deviceClass(userAgent: string): string {
   if (!userAgent.trim()) return 'Unknown';

@@ -63,7 +63,11 @@ describe('public projection privacy', () => {
   test('a certificate carries no subject table', () => expect(publicProjection(input({ docType: 'certificate' })).subjects).toBeUndefined());
   test('a revoked document has no marks, no enrolment and no reason', () => {
     const p = publicProjection(input({ status: 'revoked', revokedAt: '2026-11-20' }));
-    expect(p).toEqual({ verificationId: 'TTII-AAAA-BBBB-CCCC', status: 'revoked', learner: 'Anjali K Menon', programme: 'Montessori Diploma', revokedAt: '2026-11-20' });
+    // The document reference is public (it is printed on the paper); marks and enrolment never are.
+    expect(p).toEqual({
+      verificationId: 'TTII-AAAA-BBBB-CCCC', status: 'revoked', learner: 'Anjali K Menon', programme: 'Montessori Diploma', revokedAt: '2026-11-20',
+      docType: 'marksheet', docTypeLabel: 'Marksheet', documentNo: 'TTII/MARK/2026/000001', issueDate: '2026-11-14',
+    });
   });
   test('a superseded document points to the newer version', () => {
     const p = publicProjection(input({ status: 'superseded', replacedByVerificationId: 'TTII-NEW' }));

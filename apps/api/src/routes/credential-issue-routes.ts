@@ -127,6 +127,7 @@ export function registerCredentialIssueRoutes(app: FastifyInstance, deps: Creden
       const ua = request.headers['user-agent'];
       const outcome = await publicService.lookup(textOf(q.id), {
         method: textOf(q.method) === 'manual' ? 'manual' : 'qr', ip: clientIp(request), userAgent: typeof ua === 'string' ? ua : '',
+        name: textOf(q.name).slice(0, 80),
       });
       reply.header('x-robots-tag', 'noindex, nofollow').header('cache-control', 'no-store');
       sendOutcome(reply, outcome);

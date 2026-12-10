@@ -111,7 +111,8 @@ export interface FormComponent {
   componentType: string; subject: string; minimum: string; mandatory: boolean; coverage: 'All' | 'Count'; count: string;
   thresholdMode: 'Each' | 'Overall'; examRequirement: 'All' | 'Per subject' | 'Overall'; theory: string; practical: string;
 }
-export interface FormBand { min: string; max: string; grade: string; points: string }
+/** `label`: the grade's description on the public verification page ("Outstanding"). */
+export interface FormBand { min: string; max: string; grade: string; points: string; label: string }
 export interface SettingForm {
   name: string; active: boolean;
   // rule
@@ -145,10 +146,10 @@ export function presetComponents(preset: string): FormComponent[] {
 }
 
 export const DEFAULT_BANDS: FormBand[] = [
-  { min: '90', max: '100', grade: 'O', points: '10' }, { min: '80', max: '89.99', grade: 'A+', points: '9' },
-  { min: '70', max: '79.99', grade: 'A', points: '8' }, { min: '60', max: '69.99', grade: 'B+', points: '7' },
-  { min: '50', max: '59.99', grade: 'B', points: '6' }, { min: '40', max: '49.99', grade: 'C', points: '5' },
-  { min: '0', max: '39.99', grade: 'F', points: '0' },
+  { min: '90', max: '100', grade: 'O', points: '10', label: 'Outstanding' }, { min: '80', max: '89.99', grade: 'A+', points: '9', label: 'Excellent' },
+  { min: '70', max: '79.99', grade: 'A', points: '8', label: 'Very Good' }, { min: '60', max: '69.99', grade: 'B+', points: '7', label: 'Good' },
+  { min: '50', max: '59.99', grade: 'B', points: '6', label: 'Above Average' }, { min: '40', max: '49.99', grade: 'C', points: '5', label: 'Average' },
+  { min: '0', max: '39.99', grade: 'F', points: '0', label: 'Fail' },
 ];
 
 export function todayYmd(): string {
@@ -201,7 +202,7 @@ export function formFromRow(tab: SettingTab, row: ConfigRow | SeriesRow): Settin
     case 'grading': return {
       ...common, scaleMax: s(d.scaleMax), passMinimum: s(d.passMinimum), passRule: asString(d.passRule) || 'every_mandatory_subject', cgpaMethod: asString(d.cgpaMethod) || 'credit_weighted',
       courseIds: (Array.isArray(d.courseIds) ? d.courseIds : []).map(asNumber),
-      bands: (Array.isArray(d.bands) ? d.bands : []).map((b) => { const o = rec(b); return { min: s(o.min), max: s(o.max), grade: asString(o.grade), points: s(o.points) }; }),
+      bands: (Array.isArray(d.bands) ? d.bands : []).map((b) => { const o = rec(b); return { min: s(o.min), max: s(o.max), grade: asString(o.grade), points: s(o.points), label: asString(o.label) }; }),
     };
     case 'courier': return { ...common, trackingUrlPattern: asString(d.trackingUrlPattern) };
     default: return common;
@@ -226,7 +227,7 @@ export function buildPayload(tab: SettingTab, f: SettingForm, id: number | null)
       ...idPart, name: f.name, active: f.active,
       data: {
         scaleMax: Number(f.scaleMax), passMinimum: Number(f.passMinimum), passRule: f.passRule, cgpaMethod: f.cgpaMethod, courseIds: f.courseIds,
-        bands: f.bands.map((b) => ({ min: Number(b.min), max: Number(b.max), grade: b.grade.trim(), points: Number(b.points) })),
+        bands: f.bands.map((b) => ({ min: Number(b.min), max: Number(b.max), grade: b.grade.trim(), points: Number(b.points), ...(b.label.trim() ? { label: b.label.trim() } : {}) })),
       },
     };
     case 'courier': return { ...idPart, name: f.name, active: f.active, data: { trackingUrlPattern: f.trackingUrlPattern.trim() } };

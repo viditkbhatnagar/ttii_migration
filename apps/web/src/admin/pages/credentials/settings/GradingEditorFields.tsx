@@ -27,14 +27,16 @@ export function GradingEditorFields({ form, onChange, courses }: {
       </div>
       <Section
         title="Grade bands"
-        action={<Button type="button" size="sm" variant="outline" className="gap-1" onClick={() => onChange({ bands: [...form.bands, { min: '0', max: '0', grade: '', points: '0' }] })}><Plus aria-hidden="true" className="size-4" /> Add band</Button>}
+        action={<Button type="button" size="sm" variant="outline" className="gap-1" onClick={() => onChange({ bands: [...form.bands, { min: '0', max: '0', grade: '', points: '0', label: '' }] })}><Plus aria-hidden="true" className="size-4" /> Add band</Button>}
       >
         {form.bands.map((b, i) => (
-          <div key={i} className="grid grid-cols-2 items-end gap-2 @xl:grid-cols-[1fr_1fr_1fr_1fr_auto]">
+          <div key={i} className="grid grid-cols-2 items-end gap-2 @xl:grid-cols-[1fr_1fr_1fr_1fr_1.6fr_auto]">
             <Field label="Min %"><Input type="number" step="any" value={b.min} onChange={(e) => setBand(i, { min: e.target.value })} /></Field>
             <Field label="Max %"><Input type="number" step="any" value={b.max} onChange={(e) => setBand(i, { max: e.target.value })} /></Field>
             <Field label="Letter grade"><Input value={b.grade} maxLength={8} onChange={(e) => setBand(i, { grade: e.target.value })} /></Field>
             <Field label="Grade point"><Input type="number" step="any" value={b.points} onChange={(e) => setBand(i, { points: e.target.value })} /></Field>
+            {/* Shown under the grade on the public verification page (Naji 2026-12-10). */}
+            <Field label="Description"><Input value={b.label} maxLength={60} placeholder="e.g. Outstanding" onChange={(e) => setBand(i, { label: e.target.value })} /></Field>
             <Button type="button" size="icon" variant="ghost" className="text-destructive" aria-label={`Remove grade band ${i + 1}`} onClick={() => onChange({ bands: form.bands.filter((_, j) => j !== i) })}>
               <Trash2 aria-hidden="true" className="size-4" />
             </Button>

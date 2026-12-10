@@ -102,7 +102,8 @@ export interface SignatoryData {
 }
 
 // ── Grading schemes (category 'grading') ──
-export interface GradeBand { min: number; max: number; grade: string; points: number }
+/** `label` is the grade's description shown on the public verification page, e.g. O = "Outstanding" (Naji 2026-12-10). */
+export interface GradeBand { min: number; max: number; grade: string; points: number; label?: string }
 export interface GradingData {
   scaleMax: number;
   passMinimum: number;
