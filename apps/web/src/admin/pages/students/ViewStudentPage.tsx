@@ -19,6 +19,7 @@ import {
 } from './student-view/EnrollmentSections.js';
 import { EnrollmentsTab } from './student-view/EnrollmentsTab.js';
 import { ActivityTab, CertificationTab, CommunicationTab, PerformanceTab } from './student-view/InsightTabs.js';
+import { StudentGradesPanel } from './student-view/StudentGradesPanel.js';
 import { InstallmentDialog, type InstallmentTarget } from './student-view/InstallmentDialog.js';
 import { CourseFeeTab, EnrollmentPaymentsPanel, type PaymentData, type SavedPlan } from './student-view/PaymentPanels.js';
 import { ProfileTab } from './student-view/ProfileTab.js';
@@ -308,7 +309,12 @@ export default function ViewStudentPage({ api, session, onNavigate }: AdminPageP
         />
       ) : null}
 
-      {tab === 'performance' ? <PerformanceTab performance={obj(analyticsRec?.performance)} /> : null}
+      {tab === 'performance' ? (
+        <div className="space-y-4">
+          <PerformanceTab performance={obj(analyticsRec?.performance)} />
+          <StudentGradesPanel api={api} token={session.token} studentId={studentId} />
+        </div>
+      ) : null}
       {tab === 'certification' ? <CertificationTab /> : null}
       {tab === 'communication' ? (
         <CommunicationTab

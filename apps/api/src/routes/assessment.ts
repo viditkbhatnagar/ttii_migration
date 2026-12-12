@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import { AuthService } from '../auth/auth-service.js';
-import { extractAuthToken, requireLegacyAuth } from '../auth/middleware.js';
+import { extractAuthToken, requireLegacyAuth, requireLegacyRoles } from '../auth/middleware.js';
+import { ADMIN_PORTAL_ROLES } from '../auth/roles.js';
 import type { StorageProvider } from '../integrations/contracts.js';
 import {
   AssessmentService,
@@ -88,6 +89,36 @@ export function registerAssessmentRoutes(
     authService,
     assessmentService,
     ...(options.storage ? { storage: options.storage } : {}),
+  });
+
+  // Risha 2026-12-12 — the student's Grades & Performance data, for the admin
+  // student view: exactly what the student's own /exams/index and
+  // /assignment/index return, so the two screens can never disagree. Only papers
+  // the student submitted; unpublished ones carry result_published 0.
+  const requireAdmin = requireLegacyRoles(authService, ADMIN_PORTAL_ROLES);
+  app.get('/admin/students/grades', { preHandler: [requireAuth, requireAdmin] }, async (request, reply) => {
+    try {
+      const studentId = toStringId(requestPayload(request).id);
+      if (!studentId) {
+        reply.code(200).send({ status: 0, message: 'Student is required.', data: {} });
+        return;
+      }
+      const [exams, assignments] = await Promise.all([
+        assessmentService.listExams(studentId, {}),
+        assessmentService.listAssignments(studentId, {}),
+      ]);
+      const examRows = [
+        ...((exams.upcoming_exams as Record<string, unknown>[] | undefined) ?? []),
+        ...((exams.expired_exams as Record<string, unknown>[] | undefined) ?? []),
+      ].filter((row) => Number(row.is_submitted) === 1);
+      reply.code(200).send({
+        status: 1,
+        message: 'success',
+        data: { exams: examRows, assignments: (assignments.completed as Record<string, unknown>[] | undefined) ?? [] },
+      });
+    } catch (error: unknown) {
+      sendAssessmentError(reply, error);
+    }
   });
 
   app.get('/exams/index', { preHandler: [requireAuth] }, async (request, reply) => {

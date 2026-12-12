@@ -2797,6 +2797,14 @@ export class AdminPortalApi {
     return payload;
   }
 
+  /** The student's Grades & Performance data (Risha 2026-12-12): submitted exam papers and completed assignments. */
+  async getStudentGrades(authToken: string, studentId: string): Promise<{ exams: Record<string, unknown>[]; assignments: Record<string, unknown>[] }> {
+    const payload = await this.get<{ status?: unknown; message?: unknown; data?: { exams?: unknown; assignments?: unknown } }>('/admin/students/grades', authToken, { id: studentId });
+    if (payload.status !== 1) throw new Error(typeof payload.message === 'string' && payload.message ? payload.message : 'Could not load grades.');
+    const rows = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((r): r is Record<string, unknown> => !!r && typeof r === 'object') : []);
+    return { exams: rows(payload.data?.exams), assignments: rows(payload.data?.assignments) };
+  }
+
   async changeStudentUsername(authToken: string, studentId: string, username: string): Promise<Record<string, unknown>> {
     return this.post<Record<string, unknown>>('/admin/students/change_username', authToken, { id: studentId, username });
   }
