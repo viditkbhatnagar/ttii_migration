@@ -1276,8 +1276,21 @@ export class AssessmentService {
       };
     }
 
-    const resolvedCourseId = filter.courseId || toStringValue(user.course_id);
-    if (!resolvedCourseId) {
+    // TTII 2026-12-12 — without a course filter, every course the student is
+    // enrolled in counts, not only users.course_id: 45 students have no
+    // users.course_id at all (their list was always empty) and a student with a
+    // second course saw only one course's papers. The allocation check below
+    // still decides what a student may actually sit.
+    const enrolledCourseIds = filter.courseId
+      ? []
+      : (await this.prisma.enrol.findMany({
+          where: { user_id: toNullableIntId(userId), deleted_at: null, course_id: { not: null } },
+          select: { course_id: true },
+        })).map((row) => row.course_id).filter((id): id is number => id !== null);
+    const courseIds = [...new Set([
+      ...(filter.courseId ? [toNullableIntId(filter.courseId)] : [toNullableIntId(toStringValue(user.course_id)), ...enrolledCourseIds]),
+    ].filter((id): id is number => id !== null && id > 0))];
+    if (courseIds.length === 0) {
       return {
         upcoming_exams: [],
         expired_exams: [],
@@ -1290,14 +1303,13 @@ export class AssessmentService {
     // matching on that column alone hid the sitting from every student of the
     // other course. Safe to widen: the allocation check in toExamData/the
     // eligibility gate still decides who may actually sit it.
-    const courseIdInt = toNullableIntId(resolvedCourseId);
     const pivotRows = await this.prisma.exam_courses.findMany({
-      where: { course_id: courseIdInt ?? 0 },
+      where: { course_id: { in: courseIds } },
       select: { exam_id: true },
     });
     const pivotExamIds = [...new Set(pivotRows.map((row) => row.exam_id))];
 
-    const courseMatch: Record<string, unknown>[] = [{ course_id: courseIdInt }];
+    const courseMatch: Record<string, unknown>[] = [{ course_id: { in: courseIds } }];
     if (pivotExamIds.length > 0) {
       courseMatch.push({ id: { in: pivotExamIds } });
     }
@@ -1361,14 +1373,18 @@ export class AssessmentService {
       ),
     );
 
-    // The list is scoped to one course of this student's, so the course name is
-    // constant across it — resolve it once and stamp every exam with it so the
-    // student cards can show "exam · course".
-    const courseRow = await this.prisma.course.findFirst({
-      where: { id: courseIdInt ?? 0 },
-      select: { title: true },
+    // Stamp every exam with its course name so the student cards can show
+    // "exam · course": the exam's own course when it is one of the student's,
+    // else (a shared-subject sitting reached through exam_courses) the
+    // student's course when there is only one.
+    const courseRows = await this.prisma.course.findMany({
+      where: { id: { in: courseIds } },
+      select: { id: true, title: true },
     });
-    const courseTitle = toStringValue(courseRow?.title);
+    const courseTitleById = new Map(courseRows.map((row) => [row.id, toStringValue(row.title)]));
+    const singleCourseTitle = courseIds.length === 1 ? (courseTitleById.get(courseIds[0] as number) ?? '') : '';
+    const courseTitleFor = (examCourseId: number | null): string =>
+      (examCourseId !== null ? courseTitleById.get(examCourseId) : undefined) ?? singleCourseTitle;
 
     // Risha UAT 2026-08-06 — a child exam already knows its subject: it was
     // materialised FROM an exam_subjects row, so read the title straight off
@@ -1453,7 +1469,7 @@ export class AssessmentService {
 
       const enriched = {
         ...examInfo,
-        course_title: courseTitle,
+        course_title: courseTitleFor(exam.course_id ?? null),
         subject_title: directSubjectTitleFor(exam.exam_subject_id) || (examSubjectTitle.get(exam.id) ?? ''),
       };
       const examDateTime = combineDateAndTime(exam.from_date, exam.from_time);

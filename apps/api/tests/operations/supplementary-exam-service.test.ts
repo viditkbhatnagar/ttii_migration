@@ -418,6 +418,24 @@ describe('failing closed, and papers every sitting needs (review 2026-10-16, rou
   });
 });
 
+describe('student exam list without a course filter (TTII 2026-12-12)', () => {
+  test('uses the courses the student is enrolled in, so a student with no users.course_id still sees their papers', async () => {
+    const db = world();
+    const assessment = new AssessmentService({ prisma: db.prisma, integrations: { email: { name: 'test', sendEmail } } });
+    const ids = async (userId: number): Promise<number[]> => {
+      const list = await assessment.listExams(String(userId), {});
+      return [...(list.upcoming_exams as Array<{ id: number }>), ...(list.expired_exams as Array<{ id: number }>)].map((e) => e.id).sort((a, b) => a - b);
+    };
+    // ARCHANA has no users.course_id and no enrolment yet: nothing to scope by.
+    expect(await ids(ARCHANA)).toEqual([]);
+    db.tables.enrol = [{ id: 1, user_id: ARCHANA, course_id: 16, deleted_at: null }];
+    expect(await ids(ARCHANA)).toEqual([23, 24, 25]);
+    // users.course_id alone still works (DIVYA), and the course title is stamped per exam.
+    const list = await assessment.listExams(String(DIVYA), {});
+    expect((list.expired_exams as Array<{ course_title: string }>).every((e) => e.course_title === 'Diploma in Montessori')).toBe(true);
+  });
+});
+
 describe('the wizard', () => {
   test('knows the exam is supplementary, its students per subject, and the regular papers\' questions', async () => {
     const db = world();
