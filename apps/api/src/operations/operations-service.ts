@@ -12702,6 +12702,10 @@ export class OperationsService {
     const kept = prior.filter((e) => {
       if (!e || typeof e !== 'object') return false;
       const idx = Number((e as { index?: unknown }).index);
+      // Full-payment mode has no instalment rows: index 0 IS the whole payment,
+      // so its record must survive a save/resend (Sheba Sukumaran 2026-12-17:
+      // a resent full link dropped her pending UPI payment from Payment Approval).
+      if (idx === 0 && installments.length === 0) return true;
       if (!Number.isInteger(idx) || idx < 0 || idx >= installments.length) return false;
       const row = installments[idx];
       if (!row) return false;
@@ -12762,6 +12766,15 @@ export class OperationsService {
       return {
         status: 0,
         message: 'Registration fee is already paid for this student. Use Save / Edit Plan to update the schedule without resending the payment link.',
+      };
+    }
+    // A manual payment for the same row waiting on Finance: a new link would let
+    // the student pay twice and (before the ledger fix) hid the pending payment
+    // from Payment Approval (Sheba Sukumaran 2026-12-17).
+    if (settledLedger.some((e) => e.index === 0 && e.status === 'pending_approval')) {
+      return {
+        status: 0,
+        message: 'A payment for this student is awaiting Finance approval. Ask Finance to approve or reject it under Payment Approval before sending a new payment link.',
       };
     }
 
