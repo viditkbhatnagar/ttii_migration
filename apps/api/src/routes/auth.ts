@@ -65,9 +65,15 @@ function requestPayload(request: FastifyRequest): Record<string, unknown> {
   return {};
 }
 
-function sendAuthError(reply: FastifyReply, error: unknown): void {
+// The TTII mobile app (Flutter) identifies itself as "Dart/<version> (dart:io)".
+function isMobileAppRequest(request: FastifyRequest): boolean {
+  const userAgent = request.headers['user-agent'];
+  return typeof userAgent === 'string' && userAgent.startsWith('Dart/');
+}
+
+function sendAuthError(reply: FastifyReply, error: unknown, statusCodeOverride?: number): void {
   if (error instanceof AuthError) {
-    reply.code(error.statusCode).send({
+    reply.code(statusCodeOverride ?? error.statusCode).send({
       status: 0,
       message: error.message,
       data: error.data,
@@ -75,7 +81,7 @@ function sendAuthError(reply: FastifyReply, error: unknown): void {
     return;
   }
 
-  reply.code(500).send({
+  reply.code(statusCodeOverride ?? 500).send({
     status: 0,
     message: 'Internal auth error.',
     data: {},
@@ -114,7 +120,12 @@ export function registerAuthRoutes(app: FastifyInstance, options: RegisterAuthRo
           },
         });
       } catch (error: unknown) {
-        sendAuthError(reply, error);
+        // The mobile app versions in the stores (Android 1.0.9, iOS 1.0.6)
+        // only read the body of an HTTP 200; on any other code their login
+        // spinner never stops. The legacy PHP API always answered 200 with
+        // status 0, so keep doing that for the app: it then shows the message
+        // ("Invalid credentials.", "Too many attempts", ...).
+        sendAuthError(reply, error, isMobileAppRequest(request) ? 200 : undefined);
       }
     },
   });
