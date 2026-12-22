@@ -14,6 +14,8 @@ apps/api/prisma/*.db-*
 *.sql
 # Exception: deploy/migrations are reviewed, committed SQL artifacts
 !deploy/migrations/*.sql
+# Exception: the test site's masking script (no data, see deploy/staging/README.md)
+!deploy/staging/mask-pii.sql
 
 # Local-only deploy docs — contain production secrets, NEVER commit
 DEPLOYMENT.local.md
