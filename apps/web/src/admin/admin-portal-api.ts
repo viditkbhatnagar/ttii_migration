@@ -1314,6 +1314,37 @@ export class AdminPortalApi {
     return toRecords(payload.data);
   }
 
+  /** Is push set up on the server, and how many app users' phones can receive notifications. */
+  async loadAppPushStatus(authToken: string): Promise<{ pushEnabled: boolean; devices: number }> {
+    const payload = await this.get<LegacyEnvelope<unknown>>('/admin/notification/push_status', authToken);
+    const data = asRecord(payload.data) ?? {};
+    return { pushEnabled: data.pushEnabled === true, devices: asNumber(data.devices) };
+  }
+
+  /**
+   * Push a notification to the mobile apps. 'all' also adds it to the app's
+   * Notifications list; 'phone' is a test to one person's phone only.
+   */
+  async sendAppNotification(
+    authToken: string,
+    input: { title: string; message: string; audience: 'all' | 'phone'; phone?: string },
+  ): Promise<{ notificationId: number | null; devices: number; sent: number; failed: number; cleared: number }> {
+    const payload = await this.post<LegacyEnvelope<unknown>>('/admin/notification/send', authToken, {
+      title: input.title,
+      message: input.message,
+      audience: input.audience,
+      ...(input.phone ? { phone: input.phone } : {}),
+    });
+    const data = asRecord(payload.data) ?? {};
+    return {
+      notificationId: data.notificationId === null || data.notificationId === undefined ? null : asNumber(data.notificationId),
+      devices: asNumber(data.devices),
+      sent: asNumber(data.sent),
+      failed: asNumber(data.failed),
+      cleared: asNumber(data.cleared),
+    };
+  }
+
   // ─── Phase 1: Banners ────────────────────────────────────────────────────
 
   async loadBanners(authToken: string): Promise<Record<string, unknown>[]> {

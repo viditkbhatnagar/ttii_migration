@@ -12,6 +12,7 @@ import { getPrismaClient } from './data/prisma-client.js';
 import { env } from './env.js';
 import { createIntegrationRegistry } from './integrations/registry.js';
 import type { IntegrationRegistry } from './integrations/contracts.js';
+import { createPushProvider, type PushProvider } from './integrations/push-provider.js';
 import { registerCronJobs } from './jobs/register-cron.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerAuthRoutes } from './routes/auth.js';
@@ -24,6 +25,7 @@ import { registerInstructorRoutes } from './routes/instructor.js';
 import { registerCertificationRoutes } from './routes/certification.js';
 import { registerProfileRoutes } from './routes/profile.js';
 import { registerTelephonyRoutes } from './routes/telephony.js';
+import { registerAppNotificationRoutes } from './routes/app-notifications.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -41,11 +43,15 @@ const __dirname = path.dirname(__filename);
 export interface BuildAppOptions {
   integrations?: IntegrationRegistry;
   authService?: AuthService;
+  push?: PushProvider;
 }
 
 export function buildApp(options: BuildAppOptions = {}) {
   const integrations = options.integrations ?? createIntegrationRegistry();
   const authService = options.authService ?? new AuthService({ integrations });
+  const push =
+    options.push ??
+    createPushProvider({ provider: env.PUSH_PROVIDER, serviceAccountFile: env.FCM_SERVICE_ACCOUNT_FILE });
 
   const app = Fastify({
     logger: {
@@ -148,6 +154,13 @@ export function buildApp(options: BuildAppOptions = {}) {
   app.register(registerTelephonyRoutes, {
     prefix: '/api',
     authService,
+  });
+
+  // Admin → mobile app push notifications (admin Notifications page).
+  app.register(registerAppNotificationRoutes, {
+    prefix: '/api',
+    authService,
+    push,
   });
 
   // --- Background cron jobs ---

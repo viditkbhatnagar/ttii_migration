@@ -125,6 +125,14 @@ const envSchema = z.object({
   ZOOM_SDK_KEY: z.string().default('ttii-dev-zoom-sdk-key'),
   ZOOM_SDK_SECRET: z.string().min(16).default('ttii-dev-zoom-sdk-secret-change-me'),
   ZOOM_SIGNATURE_TTL_SECONDS: z.coerce.number().int().min(60).default(7200),
+  // Push notifications to the mobile apps through Firebase Cloud Messaging
+  // (Firebase project "TTII App", id ttii-app). Firebase only delivers them;
+  // the device tokens live in users.notification_token. Stays 'noop' (the
+  // admin send form refuses with 503) until the project's service-account key
+  // is on the server, OUTSIDE git (this repo is public), e.g.
+  // /opt/ttii-secrets/ttii-app-fcm-service-account.json, chmod 600.
+  PUSH_PROVIDER: z.enum(['fcm', 'noop']).default('noop'),
+  FCM_SERVICE_ACCOUNT_FILE: optionalStringFromEnv,
 
   OPENAI_PROVIDER: z.enum(['mock', 'openai']).default('mock'),
   OPENAI_API_KEY: optionalStringFromEnv,

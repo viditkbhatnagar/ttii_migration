@@ -10,12 +10,13 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { PageLoader } from '@/components/ui/page-loader';
 import { useConfirm } from '@/components/confirm-dialog';
+import { SendAppNotificationCard } from './SendAppNotificationCard.js';
 
 type TabId = 'unread' | 'read' | 'all';
 
 export default function NotificationsPage({ api, session }: AdminPageProps) {
   const confirm = useConfirm();
-  const { data, loading, error } = useAdminPageData(
+  const { data, loading, error, reload } = useAdminPageData(
     () => api.loadNotifications(session.token),
     [session.token],
   );
@@ -72,6 +73,8 @@ export default function NotificationsPage({ api, session }: AdminPageProps) {
   return (
     <div className="space-y-4">
       <AdminPageHeader title="Notifications" />
+
+      <SendAppNotificationCard api={api} token={session.token} onSent={reload} />
 
       <AdminTabBar tabs={tabs} activeTab={activeTab} onChange={(id) => setActiveTab(id as TabId)} />
 
