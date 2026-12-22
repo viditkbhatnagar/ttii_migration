@@ -78,6 +78,7 @@ leftover=$(sql -N "$DB" -e "SELECT
   + (SELECT COUNT(*) FROM users WHERE notification_token IS NOT NULL OR otp IS NOT NULL)
   + (SELECT COUNT(*) FROM user_details WHERE COALESCE(aadhar_no,'') <> '' OR COALESCE(passport_no,'') <> '')
   + (SELECT COUNT(*) FROM applications WHERE COALESCE(aadhar_no,'') <> '' OR COALESCE(signature_data,'') <> '')
+  + (SELECT COUNT(*) FROM application_form_tokens WHERE COALESCE(draft_data,'') NOT IN ('', '{}'))
   + (SELECT GREATEST(COUNT(DISTINCT password) - 1, 0) FROM users WHERE COALESCE(password,'') <> '')
   + (SELECT COUNT(*) FROM settings WHERE \`key\` IN ('razorpay_api_secret_key','smtp_pass','notification_key','zoom_secret_key','openai_api_key') AND value <> '')
   + (SELECT COUNT(*) FROM live_settings WHERE COALESCE(api_client_secret,'') <> '')

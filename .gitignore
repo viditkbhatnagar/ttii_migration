@@ -16,6 +16,8 @@ apps/api/prisma/*.db-*
 !deploy/migrations/*.sql
 # Exception: the test site's masking script (no data, see deploy/staging/README.md)
 !deploy/staging/mask-pii.sql
+# Test-site logins copied from the droplet (never commit)
+deploy/staging/*.local.*
 
 # Local-only deploy docs — contain production secrets, NEVER commit
 DEPLOYMENT.local.md

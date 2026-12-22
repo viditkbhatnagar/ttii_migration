@@ -162,8 +162,9 @@ UPDATE applications SET
   signature_data        = ttii_blank(signature_data),
   rejection_reason      = ttii_mask_text(rejection_reason),
   verification          = NULL;
-UPDATE application_events SET description = ttii_mask_text(description);
-UPDATE application_form_tokens SET token = SHA2(CONCAT(@mask_salt, id, token), 256);
+UPDATE application_events SET description = ttii_mask_text(description), metadata = ttii_as(metadata, '{}');
+-- draft_data is the applicant's half-filled form (names, emails, phones): emptied.
+UPDATE application_form_tokens SET token = SHA2(CONCAT(@mask_salt, id, token), 256), draft_data = ttii_as(draft_data, '{}');
 UPDATE application_education_pathway SET qualification = ttii_mask_text(qualification);
 
 -- Centres and associates ------------------------------------------------------------
@@ -179,7 +180,7 @@ UPDATE centres SET
   registraion_certificate    = ttii_blank(registraion_certificate),
   affiliation_document       = ttii_blank(affiliation_document);
 UPDATE centre_kyc SET
-  legal_entity_name   = ttii_as(legal_entity_name, CONCAT('Centre entity ', id)),
+  legal_entity_name   = ttii_as(legal_entity_name, CONCAT('Centre entity ', centre_id)),
   city                = ttii_as(city, 'Test city'),
   pincode             = ttii_as(pincode, '000000'),
   gstin               = ttii_as(gstin, '00AAAAA0000A1Z0'),
@@ -221,14 +222,14 @@ UPDATE qualification SET certificate = ttii_blank(certificate);
 UPDATE course SET zoom_password = ttii_blank(zoom_password);
 UPDATE live_class SET host_email = ttii_mask_email(host_email, @mask_salt), password = ttii_blank(password),
   join_url = ttii_blank(join_url), recording_url = ttii_blank(recording_url),
-  recording_storage_key = ttii_blank(recording_storage_key);
+  recording_storage_key = ttii_blank(recording_storage_key), zoom_id = ttii_blank(zoom_id);
 UPDATE live_class_attendance SET email = ttii_mask_email(email, @mask_salt),
   display_name = ttii_as(display_name, CONCAT('Attendee ', id));
 UPDATE live_settings SET meeting_password = ttii_blank(meeting_password), api_client_id = ttii_blank(api_client_id),
   api_client_secret = ttii_blank(api_client_secret);
 UPDATE zoom_settings SET zak_token = ttii_blank(zak_token);
 UPDATE teams_meeting_hosts SET teams_email = ttii_mask_email(teams_email, @mask_salt),
-  display_name = ttii_as(display_name, CONCAT('Host ', id));
+  display_name = ttii_as(display_name, CONCAT('Host ', id)), last_error = ttii_mask_text(last_error);
 
 -- Credentials (certificates) ----------------------------------------------------------
 UPDATE credential_documents SET printed_name = ttii_as(printed_name, CONCAT('Learner ', id)),
@@ -246,6 +247,8 @@ UPDATE credential_scan_alerts SET note = ttii_mask_text(note);
 
 -- Free text written by people -----------------------------------------------------------
 UPDATE assignment_submissions SET remarks = ttii_mask_text(remarks);
+UPDATE review SET review = ttii_mask_text(review);
+UPDATE credential_notifications SET body = ttii_mask_text(body);
 UPDATE support_chat SET message = ttii_mask_text(message);
 UPDATE feed_comments SET comment = ttii_mask_text(comment);
 UPDATE message SET message = ttii_mask_text(message), message_file = ttii_blank(message_file);
