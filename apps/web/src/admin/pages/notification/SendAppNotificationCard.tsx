@@ -70,7 +70,9 @@ export function SendAppNotificationCard({ api, token, onSent }: Props) {
         ...(audience === 'phone' ? { phone } : {}),
       });
       const parts = [`Sent to ${result.sent} of ${result.devices} phone(s).`];
-      if (result.cleared > 0) parts.push(`${result.cleared} phone(s) no longer have the app and were removed.`);
+      if (result.cleared > 0) {
+        parts.push(`${result.cleared} phone(s) were removed from the list: they have an old app version or no longer have the app.`);
+      }
       if (result.failed > result.cleared) parts.push(`${result.failed - result.cleared} failed; try again later.`);
       toast.success(parts.join(' '));
       setTitle('');
