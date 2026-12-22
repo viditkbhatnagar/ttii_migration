@@ -337,25 +337,6 @@ describe.skip('Phase 08 commerce and enrollment parity contracts', () => {
     expect(packagesPayload.data.packages[0]?.features).toEqual(['Live sessions', 'Mentor support']);
     expect(packagesPayload.data.logo).toContain('/uploads/logo/logo.png');
 
-    const paymentLinkResponse = await app.inject({
-      method: 'GET',
-      url: '/api/payment/generate_payment',
-      query: {
-        auth_token: fixture.authToken,
-        package_id: PACKAGE_ID,
-        subjects: JSON.stringify([SUBJECT_PACKAGE_ID_ONE, SUBJECT_PACKAGE_ID_TWO]),
-      },
-    });
-
-    expect(paymentLinkResponse.statusCode).toBe(200);
-    const paymentLinkPayload = parseJsonBody<{ status: number; data: string }>(paymentLinkResponse.body);
-    expect(paymentLinkPayload.status).toBe(1);
-
-    const generatedUrl = new URL(paymentLinkPayload.data);
-    expect(generatedUrl.searchParams.get('package_id')).toBe(String(PACKAGE_ID));
-    expect(generatedUrl.searchParams.get('amount')).toBe('2100');
-    expect(generatedUrl.searchParams.get('platform')).toBe('app');
-
     const couponResponse = await app.inject({
       method: 'GET',
       url: '/api/payment/apply_coupon',

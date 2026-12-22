@@ -7,7 +7,6 @@ import {
   type ApplyCouponInput,
   type CompleteOrderInput,
   type CreateOrderInput,
-  type GeneratePaymentLinkInput,
 } from '../commerce/commerce-service.js';
 import type { IntegrationRegistry } from '../integrations/contracts.js';
 
@@ -99,25 +98,6 @@ export function registerCommerceRoutes(
         status: 1,
         message: 'succesfully',
         data: packageData,
-      });
-    } catch (error: unknown) {
-      sendCommerceError(reply, error);
-    }
-  });
-
-  app.get('/payment/generate_payment', { preHandler: [requireAuth] }, async (request, reply) => {
-    try {
-      const payload = requestPayload(request);
-      const input: GeneratePaymentLinkInput = {
-        packageId: toStringValue(payload.package_id),
-        subjects: payload.subjects,
-        platform: 'app',
-      };
-      const paymentLink = await commerceService.generatePaymentLink(requestUserId(request), input);
-      reply.code(200).send({
-        status: 1,
-        message: 'Successfully',
-        data: paymentLink,
       });
     } catch (error: unknown) {
       sendCommerceError(reply, error);

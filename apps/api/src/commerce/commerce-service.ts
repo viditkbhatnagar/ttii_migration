@@ -12,7 +12,6 @@ const ALL_INSTALMENTS_PAID = 'All instalments for this course are already paid. 
 /** ...when the agreed payable for the course is more than the schedule. */
 const BALANCE_TO_BE_SCHEDULED = 'Balance to be scheduled by TTII. You can pay it here once your instalments are set up.';
 
-const EASEBUZZ_PAYMENT_URL = 'https://project.trogon.info/easebuzz/index.php';
 
 // Razorpay rejects orders below ₹1 (100 paise) with
 // "Order amount less than minimum amount allowed".
@@ -132,42 +131,6 @@ function parseDescriptionItems(value: string): string[] {
   return output;
 }
 
-function parseSubjects(subjects: unknown): number[] {
-  const raw: unknown[] = Array.isArray(subjects)
-    ? subjects
-    : typeof subjects === 'string' && subjects.trim() !== ''
-      ? (() => {
-          try {
-            const parsed: unknown = JSON.parse(subjects);
-            return Array.isArray(parsed) ? (parsed as unknown[]) : [];
-          } catch {
-            return [];
-          }
-        })()
-      : [];
-
-  const ids: number[] = [];
-  for (const entry of raw) {
-    const asString = String(entry);
-    if (asString === '' || asString === '0') continue;
-    const n = parseInt(asString, 10);
-    if (Number.isFinite(n)) ids.push(n);
-  }
-  return ids;
-}
-
-function toSubjectsToken(subjects: unknown): string {
-  if (typeof subjects === 'string') {
-    return subjects;
-  }
-
-  if (Array.isArray(subjects)) {
-    return JSON.stringify(subjects);
-  }
-
-  return '';
-}
-
 interface CommerceServiceDependencies {
   prisma?: PrismaClient;
   integrations?: Pick<IntegrationRegistry, 'payment'>;
@@ -190,12 +153,6 @@ export interface ApplyCouponInput {
   courseId: string;
   packageId: string;
   couponCode: string;
-}
-
-export interface GeneratePaymentLinkInput {
-  packageId: string;
-  subjects: unknown;
-  platform: 'app' | 'web';
 }
 
 // Type for Prisma interactive transaction client
@@ -558,67 +515,6 @@ export class CommerceService {
 
     packageData.logo = this.toFileUrl('uploads/logo/logo.png');
     return packageData;
-  }
-
-  async generatePaymentLink(userId: string, input: GeneratePaymentLinkInput): Promise<string> {
-    const userIntId = toIntId(userId);
-    const packageIntId = toIntId(input.packageId);
-    if (!userIntId || !packageIntId) {
-      return '';
-    }
-
-    const packageRow = await this.prisma.renamedpackage.findFirst({
-      where: {
-        id: packageIntId,
-        deleted_at: null,
-      },
-    });
-
-    if (!packageRow) {
-      return '';
-    }
-
-    const user = await this.getUserById(userId);
-    const subjectIds = parseSubjects(input.subjects);
-
-    let amount = toDbNumber(packageRow.amount) - toDbNumber(packageRow.discount);
-    if (subjectIds.length > 0) {
-      // Filter via subject table scoped to this package's course
-      const subjectRows = await this.prisma.subject.findMany({
-        where: {
-          id: { in: subjectIds },
-          course_id: packageRow.course_id,
-          deleted_at: null,
-        },
-        select: {
-          id: true,
-        },
-      });
-
-      // subject table has no amount/discount in production; fall back to package amount multiplied by subject count
-      // — retain original "sum per subject" semantic using package amount as unit.
-      amount = subjectRows.length * (toDbNumber(packageRow.amount) - toDbNumber(packageRow.discount));
-    }
-
-    const duration = toInteger(packageRow.duration) > 0 ? toInteger(packageRow.duration) : 30;
-    const expiryDate = new Date();
-    expiryDate.setDate(expiryDate.getDate() + duration);
-
-    const paymentQuery = new URLSearchParams({
-      package_id: String(input.packageId),
-      package_name: toStringValue(packageRow.title),
-      user_id: String(userId),
-      course_id: String(packageRow.course_id ?? ''),
-      name: toStringValue(user?.name),
-      phone: toStringValue(user?.phone),
-      email: toStringValue(user?.user_email) || 'php.trogon@gmail.com',
-      amount: String(amount),
-      subjects: toSubjectsToken(input.subjects),
-      platform: input.platform,
-      expiry_date: toDateOnlyString(expiryDate),
-    });
-
-    return `${EASEBUZZ_PAYMENT_URL}?${paymentQuery.toString()}`;
   }
 
   async createOrder(userId: string, input: CreateOrderInput): Promise<Record<string, unknown>> {
