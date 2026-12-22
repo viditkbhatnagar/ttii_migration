@@ -114,6 +114,10 @@ const envSchema = z.object({
   S3_ENDPOINT: optionalUrlFromEnv,
   S3_FORCE_PATH_STYLE: booleanFromEnv.default(true),
   S3_PUBLIC_BASE_URL: optionalUrlFromEnv,
+  // Test site only (deploy/staging): its database is a copy of live, so its file keys point at the
+  // live bucket. true = file deletes are skipped (and logged) so the test site can never remove a
+  // file that live still uses. Leave unset in production.
+  STORAGE_DELETES_DISABLED: booleanFromEnv.default(false),
 
   PAYMENT_PROVIDER: z.enum(['mock', 'razorpay']).default('mock'),
   PAYMENT_RAZORPAY_KEY_ID: optionalStringFromEnv,

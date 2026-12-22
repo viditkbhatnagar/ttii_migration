@@ -541,3 +541,44 @@ export class S3StorageProvider implements StorageProvider {
     return entries.map(([key, value]) => `${key}=${value}`).join('&');
   }
 }
+
+/**
+ * Test-site guard (STORAGE_DELETES_DISABLED=true). The test site's database is a copy of live, so
+ * its file keys point at the live bucket: it reads (and adds) files there, but it must never remove
+ * one that live still uses. Deletes become a logged no-op; everything else passes straight through.
+ */
+export class DeleteGuardedStorageProvider implements StorageProvider {
+  readonly name: string;
+
+  constructor(
+    private readonly inner: StorageProvider,
+    private readonly logger: IntegrationLogger,
+  ) {
+    this.name = inner.name;
+  }
+
+  uploadObject(input: StorageUploadRequest): Promise<StorageUploadResult> {
+    return this.inner.uploadObject(input);
+  }
+
+  uploadFromFile(input: StorageUploadFromFileRequest): Promise<StorageUploadResult> {
+    return this.inner.uploadFromFile(input);
+  }
+
+  deleteObject(input: StorageDeleteRequest): Promise<void> {
+    this.logger.warn('integration.storage.delete_skipped', {
+      provider: this.name,
+      key: input.key,
+      reason: 'STORAGE_DELETES_DISABLED',
+    });
+    return Promise.resolve();
+  }
+
+  createSignedDownloadUrl(input: StorageSignedDownloadRequest): Promise<string> {
+    return this.inner.createSignedDownloadUrl(input);
+  }
+
+  downloadObject(key: string): Promise<Buffer | null> {
+    return this.inner.downloadObject ? this.inner.downloadObject(key) : Promise.resolve(null);
+  }
+}

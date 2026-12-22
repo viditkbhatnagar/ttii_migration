@@ -1,0 +1,36 @@
+name: Deploy test site (staging)
+
+# The TTII LMS TEST site: test-admin / test-learn / test-admissions.teachersindia.in.
+# Same droplet as live, separate checkout (/opt/ttii-lms-staging), API (ttii-api-staging on 4100)
+# and database (a masked copy of live). See deploy/staging/README.md. Live is deploy.yml (main).
+
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: SSH + deploy-staging.sh
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Deploy the staging branch to the test site
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: 68.183.94.1
+          username: root
+          port: 22
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          script_stop: true
+          command_timeout: 25m
+          script: |
+            set -euo pipefail
+            cd /opt/ttii-lms-staging
+            git fetch -q origin
+            git reset -q --hard origin/staging
+            bash deploy/staging/deploy-staging.sh

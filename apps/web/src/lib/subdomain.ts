@@ -24,14 +24,28 @@ const ALL_PORTAL_PREFIXES = Object.values(PORTAL_PATH_PREFIX);
 export function detectPortalFromSubdomain(): PortalSurface | null {
   if (typeof window === 'undefined') return null;
 
-  const baseDomain = import.meta.env.VITE_BASE_DOMAIN as string | undefined;
-  if (!baseDomain) return null;
+  return portalForHostname(
+    window.location.hostname,
+    import.meta.env.VITE_BASE_DOMAIN as string | undefined,
+    import.meta.env.VITE_PORTAL_HOST_PREFIX as string | undefined,
+  );
+}
 
-  const hostname = window.location.hostname;
-  if (!hostname.endsWith(baseDomain)) return null;
+/**
+ * Pure part of detectPortalFromSubdomain. `hostPrefix` is set only on the test
+ * site (VITE_PORTAL_HOST_PREFIX="test-"), whose hosts are test-admin.,
+ * test-learn. and test-admissions.teachersindia.in.
+ */
+export function portalForHostname(
+  hostname: string,
+  baseDomain: string | undefined,
+  hostPrefix?: string,
+): PortalSurface | null {
+  if (!baseDomain || !hostname.endsWith(`.${baseDomain}`)) return null;
 
-  const prefix = hostname.slice(0, -(baseDomain.length + 1)); // strip ".teachersindia.in"
-  return SUBDOMAIN_PORTAL_MAP[prefix] ?? null;
+  let sub = hostname.slice(0, -(baseDomain.length + 1)); // strip ".teachersindia.in"
+  if (hostPrefix && sub.startsWith(hostPrefix)) sub = sub.slice(hostPrefix.length);
+  return SUBDOMAIN_PORTAL_MAP[sub] ?? null;
 }
 
 /**

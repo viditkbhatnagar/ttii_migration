@@ -5,7 +5,7 @@ import { createConsoleIntegrationLogger } from './logger.js';
 import { MockOpenAiProvider, OpenAiHttpProvider } from './openai-provider.js';
 import { ConsoleOtpProvider, HttpOtpProvider, NoopOtpProvider } from './otp-provider.js';
 import { MockPaymentGateway, RazorpayPaymentGateway } from './payment-gateway.js';
-import { LocalStorageProvider, S3StorageProvider } from './storage-provider.js';
+import { DeleteGuardedStorageProvider, LocalStorageProvider, S3StorageProvider } from './storage-provider.js';
 import { NoopZoomProvider, ZoomSdkProvider } from './zoom-provider.js';
 
 export interface IntegrationRuntimeConfig {
@@ -41,6 +41,8 @@ export interface IntegrationRuntimeConfig {
   s3Endpoint: string | undefined;
   s3ForcePathStyle: boolean;
   s3PublicBaseUrl: string | undefined;
+  /** Test site only: skip file deletes (see STORAGE_DELETES_DISABLED in env.ts). */
+  storageDeletesDisabled: boolean;
 
   paymentProvider: 'mock' | 'razorpay';
   paymentRazorpayKeyId: string | undefined;
@@ -104,6 +106,7 @@ function fromEnv(): IntegrationRuntimeConfig {
     s3Endpoint: env.S3_ENDPOINT,
     s3ForcePathStyle: env.S3_FORCE_PATH_STYLE,
     s3PublicBaseUrl: env.S3_PUBLIC_BASE_URL,
+    storageDeletesDisabled: env.STORAGE_DELETES_DISABLED,
 
     paymentProvider: env.PAYMENT_PROVIDER,
     paymentRazorpayKeyId: env.PAYMENT_RAZORPAY_KEY_ID,
@@ -210,7 +213,7 @@ export function createIntegrationRegistry(options: CreateIntegrationRegistryOpti
     return new ConsoleOtpProvider(logger);
   })();
 
-  const storage = (() => {
+  const baseStorage = (() => {
     if (runtime.storageProvider === 's3') {
       return new S3StorageProvider(
         {
@@ -229,6 +232,7 @@ export function createIntegrationRegistry(options: CreateIntegrationRegistryOpti
 
     return new LocalStorageProvider(runtime.localStorageRoot, runtime.localStorageSigningKey, logger);
   })();
+  const storage = runtime.storageDeletesDisabled ? new DeleteGuardedStorageProvider(baseStorage, logger) : baseStorage;
 
   const payment = (() => {
     if (runtime.paymentProvider === 'razorpay') {
