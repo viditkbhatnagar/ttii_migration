@@ -104,6 +104,11 @@ describe('app quiz routes', () => {
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.body).toContain("api('/data')");
     expect(res.body).toContain('<title>Assessment</title>');
+    // The page script lives in a TS template literal; a lost backslash breaks it.
+    const script = res.body.split('<script>')[1]?.split('</script>')[0] ?? '';
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    expect(() => new Function(script)).not.toThrow();
+    expect(script).toContain("'\\n\\u2022 '");
   });
 
   it('refuses data without a valid token', async () => {

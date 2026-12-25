@@ -90,6 +90,18 @@ export function renderAppQuizPage(): string {
     });
   }
   function letter(i) { return String.fromCharCode(65 + i); }
+  // Lesson summaries are rich text ("<ul><li>…"). Turn them into plain lines
+  // with bullets. DOMParser documents are inert: no scripts run, no images load.
+  function plainText(html) {
+    var marked = String(html == null ? '' : html)
+      .replace(/<li[^>]*>/gi, '\\n\\u2022 ')
+      .replace(/<br\\s*\\/?>/gi, '\\n')
+      .replace(/<\\/(p|div|li|ul|ol|h[1-6])>/gi, '\\n');
+    var text;
+    try { text = new DOMParser().parseFromString(marked, 'text/html').body.textContent || ''; }
+    catch (e) { text = marked.replace(/<[^>]+>/g, ' '); }
+    return text.replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{2,}/g, '\\n').trim();
+  }
   function setBar(fraction) { document.getElementById('bar').style.width = Math.round(fraction * 100) + '%'; }
   function api(path, body) {
     var url = base + path + '?t=' + encodeURIComponent(token);
@@ -137,7 +149,8 @@ export function renderAppQuizPage(): string {
     setBar(0);
     var last = quiz.last_attempt;
     var html = '<div class="card">';
-    if (quiz.description) html += '<p class="muted" style="margin-top:0">' + esc(quiz.description) + '</p>';
+    var about = plainText(quiz.description);
+    if (about) html += '<p class="muted" style="margin-top:0;white-space:pre-line">' + esc(about) + '</p>';
     html += '<p style="margin:0 0 4px"><b>' + quiz.total_questions + '</b> question' + (quiz.total_questions === 1 ? '' : 's') +
       '. Pick the best answer for each one. You can move back and forth before you submit.</p>';
     if (last && last.graded) {
