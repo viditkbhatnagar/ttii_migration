@@ -18,6 +18,10 @@ A separate copy of the LMS where every change is checked by the TTII team before
 Both run on the same droplet (`ttii-nodejs-lms`). The test API cannot reach the live database: its
 `.env` points at the local test database, and `deploy-staging.sh` refuses to run otherwise.
 
+The test `.env` also sets `PUBLIC_API_URL=https://test-admin.teachersindia.in`, so links the mobile
+app opens in a web view (lesson quiz page) stay on the test site. Production leaves it unset and
+falls back to `https://admin.teachersindia.in`.
+
 ## How changes flow
 
 1. Build on a feature branch, merge it into `staging`, push.
