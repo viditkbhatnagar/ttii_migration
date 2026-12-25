@@ -173,6 +173,11 @@ const envSchema = z.object({
   // the embedded widget. Never sent to the browser except as the minted tokens.
   AINVOX_LOGIN_EMAIL: optionalStringFromEnv,
   AINVOX_LOGIN_PASSWORD: optionalStringFromEnv,
+  // Public origin of THIS API (scheme + host, no path), used for links the
+  // mobile app opens in a web view (e.g. the lesson quiz page). Unset in
+  // production, where it falls back to AINVOX_PUBLIC_BASE_URL
+  // (https://admin.teachersindia.in); the test site sets its own host.
+  PUBLIC_API_URL: optionalUrlFromEnv,
 });
 
 export const env = envSchema.parse(process.env);
