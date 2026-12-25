@@ -293,7 +293,7 @@ export function registerEngagementRoutes(
 
   app.get('/home/get_notification_list', { preHandler: [requireAuth] }, async (request, reply) => {
     try {
-      const notifications = await engagementService.getNotificationList();
+      const notifications = await engagementService.getNotificationList(requestUserId(request));
       // Ansaba UAT 2026-05-22 — Flutter expects `status: 1/0`, not boolean.
       reply.code(200).send({
         status: 1,

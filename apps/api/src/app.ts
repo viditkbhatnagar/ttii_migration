@@ -26,6 +26,8 @@ import { registerCertificationRoutes } from './routes/certification.js';
 import { registerProfileRoutes } from './routes/profile.js';
 import { registerTelephonyRoutes } from './routes/telephony.js';
 import { registerAppNotificationRoutes } from './routes/app-notifications.js';
+import { registerAppQuizRoutes } from './routes/app-quiz.js';
+import { registerAiFeatureRoutes } from './routes/ai-features.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -161,6 +163,18 @@ export function buildApp(options: BuildAppOptions = {}) {
     prefix: '/api',
     authService,
     push,
+  });
+
+  // Mobile app: lesson quiz page opened in the app's web view (signed link).
+  app.register(registerAppQuizRoutes, {
+    prefix: '/api',
+  });
+
+  // Mobile app: LearnMate AI chat.
+  app.register(registerAiFeatureRoutes, {
+    prefix: '/api',
+    authService,
+    openai: integrations.openai,
   });
 
   // --- Background cron jobs ---

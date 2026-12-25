@@ -3,6 +3,7 @@ import type { PrismaClient, Prisma } from '@prisma/client';
 import { getPrismaClient } from '../data/prisma-client.js';
 import { cohortCourseIdMap } from '../data/cohort-courses.js';
 import { env } from '../env.js';
+import { appQuizUrl } from './app-quiz-link.js';
 import { completionKind, isMaterialKind, isTimedKind, type CompletionKind } from './lesson-file-kind.js';
 
 const DEFAULT_COURSE_BENEFITS = [
@@ -459,6 +460,132 @@ export class ContentService {
     }
 
     return rewriteDeadHost(`${this.appBaseUrl}/${normalized.replace(/^\/+/, '')}`);
+  }
+
+  // Signed link to our own quiz page for this student + lesson file, or '' when
+  // there is no real student / file id to sign for.
+  private quizLinkFor(userId: string, lessonFileId: string): string {
+    const userIdInt = toNullableIntId(userId);
+    const fileIdInt = toNullableIntId(lessonFileId);
+    if (userIdInt === null || userIdInt <= 0 || fileIdInt === null || fileIdInt <= 0) return '';
+    return appQuizUrl(userIdInt, fileIdInt);
+  }
+
+  /**
+   * Subjects + lessons a student will actually find in each course — the same
+   * sets the course pages list (TTII 2026-12-25: the app showed "6 Subjects |
+   * 0 Lessons" and "27 Subjects" for courses whose lessons sit under shared
+   * subjects):
+   *   subject-wise (structure_type 1): the active subjects linked in
+   *     course_subject, and every lesson filed under them — a PG course that
+   *     reuses the Diploma's subjects counts those lessons too;
+   *   lesson-wise (structure_type 2): no subjects; the lessons attached straight
+   *     to the course (subject_id NULL), exactly what getLessonsForCourse lists.
+   * Batched so card lists stay at a fixed number of queries.
+   */
+  async getCourseCardCounts(
+    courseIds: number[],
+  ): Promise<Map<number, { subjects: number; lessons: number; structureType: 1 | 2 }>> {
+    const ids = [...new Set(courseIds.filter((id) => Number.isInteger(id) && id > 0))];
+    const out = new Map<number, { subjects: number; lessons: number; structureType: 1 | 2 }>();
+    if (ids.length === 0) return out;
+
+    const [courses, links, directLessonCounts] = await Promise.all([
+      this.prisma.course.findMany({ where: { id: { in: ids } }, select: { id: true, structure_type: true } }),
+      this.prisma.course_subject.findMany({
+        where: { course_id: { in: ids }, deleted_at: null },
+        select: { course_id: true, subject_id: true },
+      }),
+      this.prisma.lesson.groupBy({
+        by: ['course_id'],
+        where: { course_id: { in: ids }, subject_id: null, deleted_at: null },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const subjectIds = [...new Set(links.map((l) => l.subject_id))];
+    const [liveSubjects, lessonsPerSubject] = subjectIds.length > 0
+      ? await Promise.all([
+          this.prisma.subject.findMany({ where: { id: { in: subjectIds }, deleted_at: null }, select: { id: true } }),
+          this.prisma.lesson.groupBy({
+            by: ['subject_id'],
+            where: { subject_id: { in: subjectIds }, deleted_at: null },
+            _count: { _all: true },
+          }),
+        ])
+      : [[], []];
+
+    const live = new Set(liveSubjects.map((s) => s.id));
+    const lessonsBySubject = new Map<number, number>();
+    for (const row of lessonsPerSubject) {
+      if (row.subject_id !== null) lessonsBySubject.set(row.subject_id, row._count._all);
+    }
+    const directByCourse = new Map<number, number>();
+    for (const row of directLessonCounts) {
+      if (row.course_id !== null) directByCourse.set(row.course_id, row._count._all);
+    }
+    const subjectsByCourse = new Map<number, Set<number>>();
+    for (const link of links) {
+      if (!live.has(link.subject_id)) continue;
+      const set = subjectsByCourse.get(link.course_id) ?? new Set<number>();
+      set.add(link.subject_id);
+      subjectsByCourse.set(link.course_id, set);
+    }
+
+    for (const course of courses) {
+      const structureType: 1 | 2 = Number(course.structure_type) === 2 ? 2 : 1;
+      if (structureType === 2) {
+        out.set(course.id, { subjects: 0, lessons: directByCourse.get(course.id) ?? 0, structureType });
+        continue;
+      }
+      const subjects = subjectsByCourse.get(course.id) ?? new Set<number>();
+      let lessons = 0;
+      for (const subjectId of subjects) lessons += lessonsBySubject.get(subjectId) ?? 0;
+      out.set(course.id, { subjects: subjects.size, lessons, structureType });
+    }
+    return out;
+  }
+
+  /**
+   * Quiz lesson files a student can reach in these courses — the lessons
+   * counted by getCourseCardCounts, filtered to attachment_type 'quiz'.
+   */
+  async getQuizLessonFileIdsForCourses(courseIds: number[]): Promise<number[]> {
+    const ids = [...new Set(courseIds.filter((id) => Number.isInteger(id) && id > 0))];
+    if (ids.length === 0) return [];
+    const courses = await this.prisma.course.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, structure_type: true },
+    });
+    const lessonWise = courses.filter((c) => Number(c.structure_type) === 2).map((c) => c.id);
+    const subjectWise = courses.filter((c) => Number(c.structure_type) !== 2).map((c) => c.id);
+    const links = subjectWise.length > 0
+      ? await this.prisma.course_subject.findMany({
+          where: { course_id: { in: subjectWise }, deleted_at: null },
+          select: { subject_id: true },
+        })
+      : [];
+    const subjectIds = [...new Set(links.map((l) => l.subject_id))];
+    const lessonWhere: Prisma.lessonWhereInput[] = [];
+    if (subjectIds.length > 0) lessonWhere.push({ subject_id: { in: subjectIds } });
+    if (lessonWise.length > 0) lessonWhere.push({ course_id: { in: lessonWise }, subject_id: null });
+    if (lessonWhere.length === 0) return [];
+    const lessons = await this.prisma.lesson.findMany({
+      where: { OR: lessonWhere, deleted_at: null },
+      select: { id: true },
+    });
+    if (lessons.length === 0) return [];
+    const files = await this.prisma.lesson_files.findMany({
+      where: { lesson_id: { in: lessons.map((l) => l.id) }, attachment_type: 'quiz', deleted_at: null },
+      select: { id: true },
+    });
+    return files.map((f) => f.id);
+  }
+
+  /** The course progress % the My Course cards show (0-100, whole number). */
+  async getCourseProgressPercent(userId: string, courseId: string): Promise<number> {
+    const { progress } = await this.calculateUserProgress(userId, courseId);
+    return Math.max(0, Math.min(100, Math.round(progress)));
   }
 
   private async getUserById(userId: string) {
@@ -966,7 +1093,7 @@ export class ContentService {
     file: Record<string, unknown>,
     lessonId: string,
     userId: string,
-    courseId: string,
+    _courseId: string,
   ): Promise<Record<string, unknown>> {
     const fileId = toStringValue(file.id);
     const resolvedType = this.resolveLessonType(file);
@@ -1032,13 +1159,20 @@ export class ContentService {
           is_hls: hls ? 1 : 0,
         };
       })
-      // Stable partition: progressive first, manifests last.
-      .sort((a, b) => a.is_hls - b.is_hls);
+      // TTII 2026-12-25 — manifests FIRST now. Every cached progressive link
+      // (player.vimeo.com/progressive_redirect/…) answers 404: the Vimeo
+      // account hosting these videos no longer serves direct MP4 files, so the
+      // app's player (which plays video_files[0]) failed on every legacy lesson.
+      // The cached HLS manifests (player.vimeo.com/external/<id>.m3u8) still
+      // play, and the app's player picks HLS up from the .m3u8 path (checked on
+      // the 1.1.0 Android build against the test site). Progressive rows stay
+      // in the list, after the manifest, in their original order.
+      .sort((a, b) => b.is_hls - a.is_hls);
 
     // A single unambiguous URL the mobile player can use with no inspection —
-    // the first direct progressive MP4, or '' when this lesson only has a
-    // manifest. Additive: existing fields keep their current meaning.
-    const playableUrl = toStringValue(videoFiles.find((v) => v.is_hls === 0)?.link ?? '');
+    // the first entry above (the HLS manifest when there is one). Additive:
+    // existing fields keep their current meaning.
+    const playableUrl = toStringValue(videoFiles[0]?.link ?? '');
 
     const downloadUrl = toNullableString(file.download_url);
     const attachmentType = toStringValue(file.attachment_type);
@@ -1070,10 +1204,10 @@ export class ContentService {
       // is a vimeo.com *watch page* on 109 rows (empty on 243), so it is not
       // safe to play; use this instead.
       playable_url: playableUrl,
-      quiz_link:
-        attachmentType === 'quiz'
-          ? `${this.appBaseUrl}/exam/practice_web_view_new/${userId}/${courseId}?lesson_file_id=${fileId}&question_no=${quizCount}`
-          : '',
+      // TTII 2026-12-25 — our own quiz page (signed, per student + file) instead
+      // of the legacy PHP practice page; see content/app-quiz-link.ts.
+      quiz_link: attachmentType === 'quiz' ? this.quizLinkFor(userId, fileId) : '',
+      question_count: quizCount,
       practice_link:
         attachmentType === 'practice' ? `${this.appBaseUrl}/practice/index/${userId}/${fileId}` : '',
       progress,
@@ -1225,19 +1359,22 @@ export class ContentService {
     // instead of six serial round-trips each (the remote-DB hop dominates the
     // course-list latency; the outer loop stays sequential to bound pool use).
     // Perf 2026-07-04.
-    const [enrolments, lessonsCount, subjectCount, totalReviews, totalRating, isEnrolled] =
+    // TTII 2026-12-25 — subjects/lessons come from getCourseCardCounts so the
+    // cards count what the course page actually lists (lessons under shared
+    // subjects included; lesson-wise courses count only their direct lessons).
+    const [enrolments, cardCounts, totalReviews, totalRating, isEnrolled] =
       await Promise.all([
         this.prisma.enrol.count({
           where: { course_id: toNullableIntId(courseId), deleted_at: null },
         }),
-        this.prisma.lesson.count({
-          where: { course_id: toNullableIntId(courseId), deleted_at: null },
-        }),
-        structureType === 2 ? Promise.resolve(0) : this.countSubjectsForCourse(courseId),
+        this.getCourseCardCounts([toNullableIntId(courseId) ?? 0]),
         this.totalReviewsByCourse(courseId),
         this.averageRatingByCourse(courseId),
         this.isUserEnrolled(userId, courseId),
       ]);
+    const counted = cardCounts.get(toNullableIntId(courseId) ?? 0);
+    const lessonsCount = counted?.lessons ?? 0;
+    const subjectCount = structureType === 2 ? 0 : counted?.subjects ?? 0;
 
     const featuresRaw = toStringValue(course.features);
 

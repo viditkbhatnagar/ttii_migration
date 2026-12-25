@@ -1,6 +1,9 @@
 import type { PrismaClient, Prisma } from '@prisma/client';
 import { isLiveClassJoinOpen, liveClassJoinWindowFromColumns } from '@ttii/shared-types';
 
+import type { AssessmentService as AssessmentServiceType } from '../assessment/assessment-service.js';
+import type { ContentService as ContentServiceType } from '../content/content-service.js';
+
 import { getPrismaClient } from '../data/prisma-client.js';
 import { toLegacyFileUrl } from '../data/legacy-asset-url.js';
 import { cohortIdsForCourse } from '../data/cohort-courses.js';
@@ -198,6 +201,23 @@ function formatLegacyTime(value: unknown): string {
   const hour = String(hour12).padStart(2, '0');
   const minute = String(parts.minute).padStart(2, '0');
   return `${hour}:${minute} ${suffix}`;
+}
+
+// Notifications written by the new LMS (Node, `new Date()`) hold real UTC
+// instants; rows left from the PHP LMS hold an IST wall-clock time. The new LMS
+// took over notification writes before this date, so anything older is legacy.
+const NOTIFICATION_UTC_SINCE = Date.UTC(2026, 4, 1);
+const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+
+/** "25 Dec 2026, 10:30 AM" in India time, or '' when there is no date. */
+export function formatNotificationDate(value: Date | null | undefined): string {
+  if (!(value instanceof Date) || Number.isNaN(value.getTime())) return '';
+  const wall = value.getTime() >= NOTIFICATION_UTC_SINCE ? new Date(value.getTime() + IST_OFFSET_MS) : value;
+  const hour24 = wall.getUTCHours();
+  const hour12 = hour24 % 12 || 12;
+  const minute = String(wall.getUTCMinutes()).padStart(2, '0');
+  const month = MONTH_NAMES_SHORT[wall.getUTCMonth()] ?? '';
+  return `${wall.getUTCDate()} ${month} ${wall.getUTCFullYear()}, ${hour12}:${minute} ${hour24 >= 12 ? 'PM' : 'AM'}`;
 }
 
 function toDateTimeEpoch(dateValue: unknown, timeValue: unknown): number | null {
@@ -868,23 +888,42 @@ export class EngagementService {
     }));
   }
 
-  async getNotificationList(): Promise<Record<string, unknown>[]> {
+  // The mobile app's Notifications page. TTII 2026-12-25 (Naji, WhatsApp
+  // "Notifications page"): the time row under each message was empty because
+  // `date` — the field the app prints next to its clock icon — was never sent,
+  // and the list ran oldest-first. Newest first now, with a readable date and
+  // the student's read state.
+  async getNotificationList(userId?: string): Promise<Record<string, unknown>[]> {
     const rows = await this.prisma.notification.findMany({
       where: {
         deleted_at: null,
       },
-      orderBy: { id: 'asc' },
+      orderBy: { id: 'desc' },
       select: {
         id: true,
         title: true,
         description: true,
+        created_at: true,
       },
     });
+
+    const userIdInt = toNullableIntId(userId);
+    const readSet = new Set<number>();
+    if (userIdInt !== null && rows.length > 0) {
+      const readRows = await this.prisma.notification_read.findMany({
+        where: { user_id: userIdInt, deleted_at: null },
+        select: { notification_id: true },
+      });
+      for (const r of readRows) readSet.add(r.notification_id);
+    }
 
     return rows.map((row) => ({
       id: row.id,
       title: toStringValue(row.title),
       description: stripHtml(decodeHtmlEntities(toStringValue(row.description))),
+      date: formatNotificationDate(row.created_at),
+      created_at: row.created_at ? row.created_at.toISOString() : '',
+      is_read: readSet.has(row.id) ? 1 : 0,
     }));
   }
 
@@ -1708,8 +1747,8 @@ export class EngagementService {
 
     const userdata = buildLegacyUserData(userRow as Record<string, unknown> | null, sessionToken);
 
-    // Enrolments — drives both ongoing_course and the list of course
-    // ids we use for upcoming schedules + featured courses fallback.
+    // Enrolments — ongoing (NULL/Active/On Hold…) vs completed/graduated,
+    // the same split the My Course page uses.
     const enrolments = userIdInt
       ? await this.prisma.enrol.findMany({
           where: { user_id: userIdInt, deleted_at: null },
@@ -1717,39 +1756,62 @@ export class EngagementService {
         })
       : [];
     const ongoingCourseIds = new Set<number>();
+    const completedCourseIds = new Set<number>();
     for (const e of enrolments) {
       if (e.course_id == null) continue;
       const s = String(e.enrollment_status ?? '').trim().toLowerCase();
-      if (s !== 'completed' && s !== 'graduated') ongoingCourseIds.add(e.course_id);
+      if (s === 'completed' || s === 'graduated') completedCourseIds.add(e.course_id);
+      else ongoingCourseIds.add(e.course_id);
     }
 
-    // Pull lightweight course rows for both the ongoing block and the
-    // featured "courses" list. PHP returned a small set of fields per row.
-    const courseRows = await this.prisma.course.findMany({
-      where: { deleted_at: null },
-      select: { id: true, title: true, thumbnail: true, total_amount: true, sale_price: true, status: true },
-      orderBy: { id: 'desc' },
-      take: 20,
-    });
+    // TTII 2026-12-25 (Naji, WhatsApp feedback on the app dashboard): the
+    // ongoing cards only saw courses among the newest 20, counted lessons by
+    // lesson.course_id alone ("6 Subjects | 0 Lessons", "27 Subjects" for the
+    // PG Diploma) and used a different progress formula from My Course (4% here,
+    // 21% there for the same course). Counts and progress now come from the
+    // same ContentService helpers the My Course cards use.
+    const contentService = await this.contentServiceForHome();
 
-    // Lesson counts for the featured courses (PHP returned `lessons`).
-    const courseIds = courseRows.map((c) => c.id);
-    const lessonCounts = courseIds.length > 0
-      ? await this.prisma.lesson.groupBy({
-          by: ['course_id'],
-          where: { course_id: { in: courseIds }, deleted_at: null },
-          _count: { id: true },
-        })
-      : [];
-    const lessonCountMap = new Map<number, number>();
-    for (const lc of lessonCounts) {
-      if (lc.course_id == null) continue;
-      lessonCountMap.set(lc.course_id, lc._count?.id ?? 0);
-    }
+    const enrolledIds = [...new Set([...ongoingCourseIds, ...completedCourseIds])];
+    const courseSelect = { id: true, title: true, thumbnail: true, total_amount: true, sale_price: true, status: true } as const;
+    const [enrolledCourseRows, featuredCourseRows] = await Promise.all([
+      enrolledIds.length > 0
+        ? this.prisma.course.findMany({
+            where: { id: { in: enrolledIds }, deleted_at: null },
+            select: courseSelect,
+            orderBy: { id: 'desc' },
+          })
+        : Promise.resolve([]),
+      // "Recommended courses": published courses the student is not enrolled in.
+      this.prisma.course.findMany({
+        where: {
+          deleted_at: null,
+          status: 'published',
+          ...(enrolledIds.length > 0 ? { id: { notIn: enrolledIds } } : {}),
+        },
+        select: courseSelect,
+        orderBy: { id: 'desc' },
+        take: 12,
+      }),
+    ]);
+
+    const cardCounts = await contentService.getCourseCardCounts([
+      ...enrolledCourseRows.map((c) => c.id),
+      ...featuredCourseRows.map((c) => c.id),
+    ]);
+    const progressByCourse = new Map<number, number>();
+    await Promise.all(
+      enrolledCourseRows.map(async (c) => {
+        try {
+          progressByCourse.set(c.id, await contentService.getCourseProgressPercent(userId, String(c.id)));
+        } catch {
+          progressByCourse.set(c.id, 0);
+        }
+      }),
+    );
 
     // Resolve banner URL via the same legacy-asset helper used everywhere
     // else so /uploads/banners/... paths come out fully qualified.
-    const { toLegacyFileUrl } = await import('../data/legacy-asset-url.js');
     const bannerOut = banners.map((b) => ({
       id: String(b.id),
       title: String(b.title ?? ''),
@@ -1762,111 +1824,36 @@ export class EngagementService {
     }));
 
     // Ansaba UAT 2026-05-27 — Flutter Home + My Course cards type
-    // `subjects`, `lessons`, and `progress` as int. Without these the
-    // app crashed with "type 'Null' is not a subtype of int" / showed
-    // "null Subjects | null Lessons | null%". Compute counts here in
-    // one shot for the courses we're about to surface.
-    // course_subject is a composite-key pivot (no `id` column) — use
-    // _count._all and group by course_id.
-    const subjectCounts = courseIds.length > 0
-      ? await this.prisma.course_subject.groupBy({
-          by: ['course_id'],
-          where: { course_id: { in: courseIds }, deleted_at: null },
-          _count: { _all: true },
-        })
-      : [];
-    const subjectCountMap = new Map<number, number>();
-    for (const sc of subjectCounts) {
-      if (sc.course_id == null) continue;
-      subjectCountMap.set(sc.course_id, sc._count?._all ?? 0);
-    }
-
-    // Per-course progress for the user — completed lesson_files /
-    // total lesson_files. Only computed for courses the user is
-    // actively enrolled in; non-enrolled featured courses get 0.
-    // Table is video_progress_status (status=1 ⇒ completed).
-    const completedByCourse = userIdInt && ongoingCourseIds.size > 0
-      ? await this.prisma.video_progress_status.groupBy({
-          by: ['course_id'],
-          where: {
-            user_id: userIdInt,
-            course_id: { in: [...ongoingCourseIds] },
-            status: 1,
-            deleted_at: null,
-          },
-          _count: { id: true },
-        })
-      : [];
-    const completedMap = new Map<number, number>();
-    for (const c of completedByCourse) {
-      if (c.course_id == null) continue;
-      completedMap.set(c.course_id, c._count?.id ?? 0);
-    }
-    // Total lesson_files per ongoing course (denominator). One query.
-    const ongoingIdsArr = [...ongoingCourseIds];
-    const lessonsForOngoing = ongoingIdsArr.length > 0
-      ? await this.prisma.lesson.findMany({
-          where: { course_id: { in: ongoingIdsArr }, deleted_at: null },
-          select: { id: true, course_id: true },
-        })
-      : [];
-    const lessonIdsByCourse = new Map<number, number[]>();
-    for (const l of lessonsForOngoing) {
-      if (l.course_id == null) continue;
-      const arr = lessonIdsByCourse.get(l.course_id) ?? [];
-      arr.push(l.id);
-      lessonIdsByCourse.set(l.course_id, arr);
-    }
-    const allLessonIds = lessonsForOngoing.map((l) => l.id);
-    const lessonFilesByLesson = allLessonIds.length > 0
-      ? await this.prisma.lesson_files.groupBy({
-          by: ['lesson_id'],
-          where: { lesson_id: { in: allLessonIds }, deleted_at: null },
-          _count: { id: true },
-        })
-      : [];
-    const filesPerLesson = new Map<number, number>();
-    for (const f of lessonFilesByLesson) {
-      if (f.lesson_id == null) continue;
-      filesPerLesson.set(f.lesson_id, f._count?.id ?? 0);
-    }
-    const totalFilesByCourse = new Map<number, number>();
-    for (const [cid, lessonIds] of lessonIdsByCourse) {
-      let total = 0;
-      for (const lid of lessonIds) total += filesPerLesson.get(lid) ?? 0;
-      totalFilesByCourse.set(cid, total);
-    }
-    const progressForCourse = (courseId: number): number => {
-      if (!ongoingCourseIds.has(courseId)) return 0;
-      const total = totalFilesByCourse.get(courseId) ?? 0;
-      if (total === 0) return 0;
-      const done = completedMap.get(courseId) ?? 0;
-      return Math.max(0, Math.min(100, Math.round((done / total) * 100)));
+    // `subjects`, `lessons`, and `progress` as int (never null).
+    const courseToTiny = (
+      c: (typeof enrolledCourseRows)[number],
+      kind: 'ongoing' | 'featured',
+    ): Record<string, unknown> => {
+      const counts = cardCounts.get(c.id) ?? { subjects: 0, lessons: 0, structureType: 1 as const };
+      return {
+        id: String(c.id),
+        title: String(c.title ?? ''),
+        thumbnail: toLegacyFileUrl(c.thumbnail),
+        price: String(c.total_amount ?? '0'),
+        discounted_price: String(c.sale_price ?? c.total_amount ?? '0'),
+        // Every released app (≤ 1.1.0) prints the Recommended card's `lessons`
+        // with the label "Subjects", so that card gets the subject count here
+        // ("27 Subjects" for the 11-subject PG Diploma was Naji's complaint).
+        // Ongoing cards print `subjects` and `lessons` under their own labels.
+        lessons: kind === 'featured' ? counts.subjects : counts.lessons,
+        subjects: counts.subjects,
+        // Unambiguous copies for newer app builds.
+        lesson_count: counts.lessons,
+        subject_count: counts.subjects,
+        structure_type: counts.structureType,
+        progress: kind === 'ongoing' ? progressByCourse.get(c.id) ?? 0 : 0,
+      };
     };
 
-    const courseToTiny = (c: typeof courseRows[number]): Record<string, unknown> => ({
-      id: String(c.id),
-      title: String(c.title ?? ''),
-      thumbnail: toLegacyFileUrl(c.thumbnail),
-      price: String(c.total_amount ?? '0'),
-      discounted_price: String(c.sale_price ?? c.total_amount ?? '0'),
-      // Flutter mobile aliases — see comment above. Always native int,
-      // never null, so Dart's null-safety doesn't throw.
-      lessons: lessonCountMap.get(c.id) ?? 0,
-      subjects: subjectCountMap.get(c.id) ?? 0,
-      progress: progressForCourse(c.id),
-    });
-
-    const ongoingCourses = courseRows
+    const ongoingCourses = enrolledCourseRows
       .filter((c) => ongoingCourseIds.has(c.id))
-      .map(courseToTiny);
-    // PHP "courses" was the featured/all-published list (NOT the user's
-    // own enrolled ones). Match that: exclude the user's ongoing courses
-    // so the section reads as "courses you might enrol in next".
-    const featuredCourses = courseRows
-      .filter((c) => !ongoingCourseIds.has(c.id) && String(c.status ?? '').toLowerCase() === 'published')
-      .slice(0, 12)
-      .map(courseToTiny);
+      .map((c) => courseToTiny(c, 'ongoing'));
+    const featuredCourses = featuredCourseRows.map((c) => courseToTiny(c, 'featured'));
 
     // Upcoming schedules — placeholders today so the shape parses
     // cleanly; live_class + exam buckets will fill in once we wire the
@@ -1878,18 +1865,12 @@ export class EngagementService {
       exams: [] as Record<string, unknown>[],
     };
 
-    // Learning progress block — PHP returned strings for all values,
-    // with `score` formatted as "X/Y" for badge_earned + exam and a
-    // numeric-looking string for the rest. Zero defaults render as
-    // dashes in the UI; real numbers land in a follow-up.
-    const learningProgress = {
-      individual_courses: { score: '0', progress: '0' },
-      total_assignments: { score: '0', progress: 0 },
-      badge_earned: { score: '0/0', progress: '0' },
-      practice: { score: '0', progress: 0 },
-      payment: { score: 0, progress: '0' },
-      exam: { score: '0/0', progress: '0' },
-    };
+    const learningProgress = await this.buildLearningProgress(
+      userId,
+      enrolledCourseRows.map((c) => c.id),
+      progressByCourse,
+      contentService,
+    );
 
     return {
       status: 1,
@@ -1903,6 +1884,128 @@ export class EngagementService {
         upcoming_schedules: upcomingSchedules,
         learning_progress: learningProgress,
       },
+    };
+  }
+
+  private contentServiceRef: ContentServiceType | null = null;
+  private assessmentServiceRef: AssessmentServiceType | null = null;
+
+  private async contentServiceForHome(): Promise<ContentServiceType> {
+    if (!this.contentServiceRef) {
+      const { ContentService } = await import('../content/content-service.js');
+      this.contentServiceRef = new ContentService(this.prisma);
+    }
+    return this.contentServiceRef;
+  }
+
+  private async assessmentServiceForHome(): Promise<AssessmentServiceType> {
+    if (!this.assessmentServiceRef) {
+      const { AssessmentService } = await import('../assessment/assessment-service.js');
+      this.assessmentServiceRef = new AssessmentService({ prisma: this.prisma });
+    }
+    return this.assessmentServiceRef;
+  }
+
+  // The dashboard's "Learning Progress" cards. TTII 2026-12-25 (Naji: every
+  // card read 0 / 0%, for a live student too) — they were hard-coded zeros.
+  // Same keys and value types the legacy PHP sent (the app int.parse()s every
+  // `progress`, so each one is a whole number):
+  //   individual_courses — courses enrolled; progress = their average progress
+  //   total_assignments  — assignments set for the student's cohorts; progress = % submitted
+  //   badge_earned       — "certificates issued / courses enrolled"
+  //   practice           — lesson quizzes in those courses; progress = % taken
+  //   exam               — "exams sat / exams allotted"
+  //   payment            — no longer shown by the app (kept for older builds)
+  // Each number is worked out on its own; one failing never blanks the rest.
+  private async buildLearningProgress(
+    userId: string,
+    enrolledCourseIds: number[],
+    progressByCourse: Map<number, number>,
+    contentService: ContentServiceType,
+  ): Promise<Record<string, { score: string | number; progress: string | number }>> {
+    const userIdInt = toNullableIntId(userId);
+    const pct = (part: number, whole: number): number =>
+      whole > 0 ? Math.max(0, Math.min(100, Math.round((part / whole) * 100))) : 0;
+
+    const courseCount = enrolledCourseIds.length;
+    const averageProgress = courseCount > 0
+      ? Math.round(enrolledCourseIds.reduce((sum, id) => sum + (progressByCourse.get(id) ?? 0), 0) / courseCount)
+      : 0;
+
+    const [assignments, exams, practice, certificates] = await Promise.allSettled([
+      (async () => {
+        const service = await this.assessmentServiceForHome();
+        const data = await service.listAssignments(userId, {});
+        const all = ['current', 'upcoming', 'completed'].flatMap((key) => {
+          const list = data[key];
+          return Array.isArray(list) ? (list as Record<string, unknown>[]) : [];
+        });
+        const submitted = all.filter((a) => Number(a.is_submitted ?? 0) > 0).length;
+        return { total: all.length, submitted };
+      })(),
+      (async () => {
+        const service = await this.assessmentServiceForHome();
+        const data = await service.listExams(userId, {});
+        const all = ['upcoming_exams', 'expired_exams'].flatMap((key) => {
+          const list = data[key];
+          return Array.isArray(list) ? (list as Record<string, unknown>[]) : [];
+        });
+        const seen = new Set<string>();
+        const unique = all.filter((e) => {
+          const id = typeof e.id === 'number' || typeof e.id === 'string' ? String(e.id) : '';
+          if (seen.has(id)) return false;
+          seen.add(id);
+          return true;
+        });
+        const allotted = unique.filter((e) => Number(e.is_allocated ?? 0) === 1).length;
+        const sat = unique.filter((e) => Number(e.is_submitted ?? e.is_attempted ?? 0) === 1).length;
+        // A paper already sat counts as allotted even if the allocation changed since.
+        return { total: Math.max(allotted, sat), sat };
+      })(),
+      (async () => {
+        const quizFileIds = await contentService.getQuizLessonFileIdsForCourses(enrolledCourseIds);
+        if (quizFileIds.length === 0 || userIdInt === null) return { total: quizFileIds.length, taken: 0 };
+        const taken = await this.prisma.practice_attempt.findMany({
+          where: {
+            user_id: userIdInt,
+            submit_status: true,
+            deleted_at: null,
+            lesson_file_id: { in: quizFileIds.map((id) => String(id)) },
+          },
+          select: { lesson_file_id: true },
+          distinct: ['lesson_file_id'],
+        });
+        return { total: quizFileIds.length, taken: taken.length };
+      })(),
+      (async () => {
+        if (userIdInt === null || courseCount === 0) return 0;
+        const docs = await this.prisma.credential_documents.findMany({
+          where: { user_id: userIdInt, status: 'valid', course_id: { in: enrolledCourseIds } },
+          select: { course_id: true },
+          distinct: ['course_id'],
+        });
+        return docs.length;
+      })(),
+    ]);
+
+    const assignmentStats = assignments.status === 'fulfilled' ? assignments.value : { total: 0, submitted: 0 };
+    const examStats = exams.status === 'fulfilled' ? exams.value : { total: 0, sat: 0 };
+    const practiceStats = practice.status === 'fulfilled' ? practice.value : { total: 0, taken: 0 };
+    const certificatesEarned = certificates.status === 'fulfilled' ? Math.min(certificates.value, courseCount) : 0;
+
+    return {
+      individual_courses: { score: String(courseCount), progress: String(averageProgress) },
+      total_assignments: {
+        score: String(assignmentStats.total),
+        progress: pct(assignmentStats.submitted, assignmentStats.total),
+      },
+      badge_earned: {
+        score: `${certificatesEarned}/${courseCount}`,
+        progress: String(pct(certificatesEarned, courseCount)),
+      },
+      practice: { score: String(practiceStats.total), progress: pct(practiceStats.taken, practiceStats.total) },
+      payment: { score: 0, progress: '0' },
+      exam: { score: `${examStats.sat}/${examStats.total}`, progress: String(pct(examStats.sat, examStats.total)) },
     };
   }
 }
